@@ -1,0 +1,95 @@
+{
+    "name": "p5ych0/game-integration",
+    "description": "Isolated PostgreSQL reference application joining CardGames, GamePlayer and GameLobby",
+    "type": "project",
+    "license": "MIT",
+    "repositories": [
+        {
+            "type": "path",
+            "url": "..",
+            "options": {
+                "symlink": false,
+                "versions": {
+                    "p5ych0/gamelobby": "dev-main"
+                }
+            }
+        },
+        {
+            "type": "path",
+            "url": "../../gamePlayer",
+            "options": {
+                "symlink": false,
+                "versions": {
+                    "p5ych0/gameplayer": "dev-main"
+                }
+            }
+        },
+        {
+            "type": "path",
+            "url": "../../cardgames",
+            "options": {
+                "symlink": false,
+                "versions": {
+                    "p5ych0/cardgames": "dev-main"
+                }
+            }
+        },
+        {
+            "type": "path",
+            "url": "../../bonus-manager/packages/p5ych0/carddeck",
+            "options": {
+                "symlink": false,
+                "versions": {
+                    "p5ych0/carddeck": "dev-main"
+                }
+            }
+        }
+    ],
+    "require": {
+        "php": "^8.5",
+        "ext-pdo": "*",
+        "ext-pdo_pgsql": "*",
+        "ext-pcntl": "*",
+        "p5ych0/gamelobby": "dev-main",
+        "p5ych0/gameplayer": "dev-main",
+        "p5ych0/cardgames": "dev-main"
+    },
+    "require-dev": {
+        "nikic/php-parser": "^5.6",
+        "phpunit/phpunit": "^13.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "P5ych0\\GameIntegration\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "P5ych0\\GameIntegration\\Tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "lint": "find src tests scripts examples -type f -name '*.php' -print0 | xargs -0 -n 1 php -l",
+        "rules": "@php scripts/rules.php",
+        "rules:self-test": "@php scripts/check-rules.php",
+        "test": "phpunit --configuration phpunit.xml",
+        "check": [
+            "@lint",
+            "@rules",
+            "@rules:self-test",
+            "@test"
+        ],
+        "test:coverage": "@php -d pcov.enabled=1 -d pcov.directory=src vendor/bin/phpunit --configuration phpunit.xml --coverage-text=/tmp/game-integration-coverage/summary.txt --coverage-clover=/tmp/game-integration-coverage/clover.xml --coverage-html=/tmp/game-integration-coverage/html --log-junit=/tmp/game-integration-coverage/junit.xml",
+        "check:coverage": [
+            "@lint",
+            "@rules",
+            "@rules:self-test",
+            "@test:coverage"
+        ]
+    },
+    "minimum-stability": "dev",
+    "prefer-stable": true,
+    "config": {
+        "sort-packages": true
+    }
+}

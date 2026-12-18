@@ -1,0 +1,14 @@
+services:
+  php:
+    image: ${PHP_IMAGE:-p5ych0/php-cli:8.5.11-zts-alpine-20260930}
+    working_dir: /tmp
+    environment:
+      PUID: ${CUID:-1000}
+      PGID: ${CGID:-1000}
+      USER_NAME: gamelobby
+      GROUP_NAME: gamelobby
+      COMPOSER_HOME: /tmp/composer
+    volumes:
+      - .:/source:ro
+    # The image runs bare sh/bash as root. Its default branch uses su-exec.
+    command: ["/bin/bash", "/source/scripts/check.sh", "--container"]

@@ -1,0 +1,14 @@
+{
+    "id": "mixed", "visibility": "public", "minItems": 1, "maxItems": 4,
+    "required": {"profileActive": true, "asset": "CHIP"},
+    "engines": {
+        "cards": {"minItems": 1, "maxItems": 2, "profiles": {
+            "holdem": {"players": {"min": 2, "max": 6}, "buyInChips": {"min": 400, "max": 1000},
+                "required": {"dealer": "house", "shuffle": "uniform", "cut": false}},
+            "blackjack": {"players": {"min": 1, "max": 3}, "buyInChips": {"min": 500, "max": 500},
+                "baseBetChips": {"min": 10, "max": 100}, "required": {"bankPolicy": "reserve_minimum_for_pending_seats"}}
+        }},
+        "roulette": {"minItems": 0, "maxItems": 2, "baseBetChips": {"min": 1, "max": 50}},
+        "slot": {"minItems": 0, "maxItems": 1, "baseBetChips": {"min": 1, "max": 5}}
+    }
+}

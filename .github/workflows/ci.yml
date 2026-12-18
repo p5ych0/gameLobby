@@ -1,0 +1,62 @@
+name: GameLobby checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Validate Compose and public image availability
+        shell: bash
+        run: |
+          docker compose version
+          docker compose config --quiet
+          image=$(docker compose config --images)
+          docker manifest inspect "$image" >/dev/null
+          docker compose pull php
+      - name: Check PHP, platform, rules, tests, coverage
+        run: bash scripts/coverage.sh
+      - name: Summarize tests and coverage
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              for report in sorted(Path("coverage").glob("run-*")):
+                  junit = report / "junit.xml"
+                  clover = report / "clover.xml"
+                  if not junit.is_file() or not clover.is_file():
+                      continue
+                  tests = ET.parse(junit).getroot().find("testsuite")
+                  metrics = ET.parse(clover).getroot().find("project/metrics")
+                  covered = int(metrics.attrib["coveredstatements"])
+                  total = int(metrics.attrib["statements"])
+                  percentage = 100 * covered / total if total else 0
+                  summary.write("## Tests and coverage\n\n| Metric | Result |\n| --- | --- |\n")
+                  for key in ("tests", "assertions", "failures", "errors", "skipped"):
+                      summary.write(f"| {key.title()} | {tests.attrib[key]} |\n")
+                  summary.write(f"| Line coverage | {percentage:.2f}% ({covered}/{total}) |\n\n")
+                  summary.write("Download the `gamelobby-coverage` artifact for HTML, Clover, JUnit and text reports.\n")
+          PY
+      - name: Upload coverage reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gamelobby-coverage
+          path: coverage/
+          if-no-files-found: ignore
+          retention-days: 14

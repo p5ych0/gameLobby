@@ -1,0 +1,8 @@
+ARG PHP_IMAGE=p5ych0/php-cli:8.5.11-zts-alpine-20260930
+FROM ${PHP_IMAGE}
+
+RUN apk add --no-cache --virtual .pcov-build-deps $PHPIZE_DEPS \
+    && pecl install pcov-1.0.12 \
+    && docker-php-ext-enable pcov \
+    && php --ri pcov \
+    && apk del .pcov-build-deps

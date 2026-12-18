@@ -1,0 +1,87 @@
+<?php
+
+declare(strict_types=1);
+
+namespace P5ych0\GameIntegration\Player;
+
+use P5ych0\CardGames\Table\MatchContext;
+use P5ych0\CardGames\Table\PlayReservation;
+use P5ych0\CardGames\Table\ReservationPort;
+use P5ych0\CardGames\Table\ReservationRequest;
+use P5ych0\CardGames\Table\SettlementEntry;
+use P5ych0\CardGames\Table\SettlementPlan;
+use P5ych0\GameIntegration\Storage\PgPlayerStore;
+use P5ych0\GameIntegration\Storage\PgUnit;
+use P5ych0\GamePlayer\Funds\Amount;
+use P5ych0\GamePlayer\Funds\AssetId;
+use P5ych0\GamePlayer\Funds\EngineReference;
+use P5ych0\GamePlayer\Funds\MatchSettlement;
+use P5ych0\GamePlayer\Funds\ParticipationRole;
+use P5ych0\GamePlayer\Funds\Payout;
+use P5ych0\GamePlayer\Funds\PlayRequest;
+use P5ych0\GamePlayer\Funds\Reservations;
+use P5ych0\GamePlayer\Funds\Settlements;
+use P5ych0\GamePlayer\Identity\ParticipationId;
+use P5ych0\GamePlayer\Identity\PlayerId;
+use P5ych0\GamePlayer\Identity\ReservationId;
+use P5ych0\GamePlayer\Runtime\Clock;
+
+/** FundingAmount already uses CHIP half-units; it must never be multiplied twice. */
+final readonly class CardFunding implements ReservationPort
+{
+    private Reservations $reserves;
+
+    public function __construct(private PgPlayerStore $store, Clock $clock)
+    {
+        $this->reserves = new Reservations($store, $clock);
+    }
+
+    public function transaction(): PgUnit
+    {
+        return $this->store->transaction();
+    }
+
+    public function reserve(ReservationRequest $request): PlayReservation
+    {
+        $this->reserves->reserve($this->request($request));
+        $this->transaction()->faults->hit('after-reserve');
+
+        return new PlayReservation($request);
+    }
+
+    public function activate(PlayReservation $reservation, MatchContext $match): PlayReservation
+    {
+        $this->reserves->activate($this->request($reservation->request), $match->matchId);
+
+        return new PlayReservation($reservation->request, $match->matchId);
+    }
+
+    public function release(PlayReservation $reservation, string $reason): void
+    {
+        $this->reserves->release(new ReservationId($reservation->request->id), $reason === 'expired');
+    }
+
+    public function settle(SettlementPlan $plan): void
+    {
+        (new Settlements($this->store))->settle($this->result($plan));
+    }
+
+    public function result(SettlementPlan $plan): MatchSettlement
+    {
+        $payouts = array_map(static fn (SettlementEntry $entry): Payout => new Payout(new ReservationId($entry->reservationId),
+            new PlayerId($entry->playerId), new ParticipationId($entry->participationId),
+            new Amount(new AssetId($entry->initial->asset), $entry->initial->units),
+            new Amount(new AssetId($entry->returned->asset), $entry->returned->units),
+            $entry->house ? ParticipationRole::House : ParticipationRole::Player), $plan->entries);
+
+        return new MatchSettlement(new EngineReference('cards', $plan->match->tableId), $plan->match->matchId, $plan->outcome, $plan->completedAt, $payouts);
+    }
+
+    private function request(ReservationRequest $request): PlayRequest
+    {
+        return new PlayRequest(new ReservationId($request->id), new PlayerId($request->playerId), new EngineReference('cards', $request->tableId),
+            new ParticipationId($request->participationId), $request->seatId,
+            new Amount(new AssetId($request->amount->asset), $request->amount->units), $request->expiresAt,
+            $request->seatId === 'house' ? ParticipationRole::House : ParticipationRole::Player);
+    }
+}

@@ -1,0 +1,33 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: gamelobby_test
+      POSTGRES_USER: gamelobby_test
+      POSTGRES_PASSWORD: isolated-test-only
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gamelobby_test -d gamelobby_test"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+  php:
+    image: ${PHP_IMAGE:-p5ych0/php-cli:8.5.11-zts-alpine-20260930}
+    working_dir: /tmp
+    environment:
+      PUID: ${CUID:-1000}
+      PGID: ${CGID:-1000}
+      USER_NAME: integration
+      GROUP_NAME: integration
+      COMPOSER_HOME: /tmp/composer
+      INTEGRATION_RUN: ${INTEGRATION_RUN:?Use scripts/check.sh or scripts/demo.sh}
+      INTEGRATION_DSN: pgsql:host=postgres;port=5432;dbname=gamelobby_test
+      INTEGRATION_USER: gamelobby_test
+      INTEGRATION_PASSWORD: isolated-test-only
+    volumes:
+      - ${GAMELOBBY_SOURCE:-..}:/sources/gameLobby:ro
+      - ${GAMEPLAYER_SOURCE:-../../gamePlayer}:/sources/gamePlayer:ro
+      - ${CARDGAMES_SOURCE:-../../cardgames}:/sources/cardgames:ro
+      - ${CARDDECK_SOURCE:-../../bonus-manager/packages/p5ych0/carddeck}:/sources/carddeck:ro
+    command: ["/bin/bash", "/sources/gameLobby/integration/scripts/check.sh", "--container", "check"]

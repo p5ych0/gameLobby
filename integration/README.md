@@ -1,0 +1,154 @@
+![Coverage](https://img.shields.io/badge/coverage-87.75%25-green) ![Tests](https://img.shields.io/badge/tests-47_passed-brightgreen)
+
+# PostgreSQL integration reference
+
+See [verified tests, coverage and runtime boundaries](docs/VERIFICATION.md).
+
+This local application composes the independent CardGames, GamePlayer and GameLobby
+packages. No framework is required. The slot, roulette and payment providers are test
+implementations: they demonstrate independent state and extension contracts, not real
+money processing or certified wagering rules.
+
+## Requirements and isolated commands
+
+Use PHP 8.5, PHPUnit 13, PDO PostgreSQL, JSON, mbstring, DS 2 and process support.
+Docker Compose supplies the pinned PHP image and a disposable PostgreSQL 17 service.
+Keep the projects in this layout:
+
+```text
+~/Work/cardgames
+~/Work/gamePlayer
+~/Work/gameLobby/integration
+~/Work/bonus-manager/packages/p5ych0/carddeck
+```
+
+From `~/Work/gameLobby/integration`:
+
+```bash
+bash scripts/check.sh
+bash scripts/coverage.sh
+bash scripts/demo.sh
+```
+
+Each command creates a uniquely named Compose project with temporary PostgreSQL
+storage and no published database port. It applies `schema.sql` only after proving
+that the isolated test database is empty. Cleanup removes that run's containers and
+temporary database. The scripts do not accept a production DSN. There are no migrations.
+
+The scripts copy the packages to a fresh workspace, then run `composer validate
+--strict`, install the included development dependency lock and check platform
+requirements. The `check` command runs lint, the 300/40/import/type/state rules, 20
+checker mutation fixtures and PHPUnit. Local path repositories use development
+branches; no tagged release or migration is required.
+
+If CardDeck is checked out elsewhere, set `CARDDECK_SOURCE` to its directory. Other
+source overrides are `CARDGAMES_SOURCE`, `GAMEPLAYER_SOURCE` and `GAMELOBBY_SOURCE`.
+They change read-only source mounts, not database destinations.
+
+## Demonstration
+
+The coverage command builds PCOV 1.0.12 on the same pinned PHP image and preserves
+Clover, JUnit, summary and HTML artifacts under `coverage/run-*/`. It covers this
+application's source; each core package has its own coverage gate. Coverage from
+separate race-child PHP processes is not merged into this report.
+
+`examples/demo.php` creates two profiles with 1500 whole chips each. Both reserve 600
+at physical seats 2 and 5. Holdem uses a house dealer, uniform shuffle, no cut, 5/10
+blinds and one hand. The button player folds, producing final stacks 595/605.
+Settlement produces 1495/1505 available chips and no outstanding play reserves.
+Withdrawing 100 from the first profile leaves 1395/1505. The final action, settlement
+and provider delivery are replayed without duplicating money or participation history.
+
+Output uses GamePlayer's exact CHIP units, **two units per whole chip**. Therefore
+the final available values are 2790 and 3010. No float or implicit asset conversion
+participates in the accounting.
+
+## Application boundary
+
+Holdem supports a scalar `buyInChips` with `stackPolicy: fixed_stack` or an interval
+`buyInChips: {min: 400, max: 1000}` with `stackPolicy: individual_buy_in`.
+The entire interval must fit the room policy. Each individual-mode `join` supplies
+an integer `buy_in`; that amount is reserved, frozen into the session's typed
+initial stack map and recorded in participation history. Missing choices and
+out-of-range values cannot create seats or move money.
+
+`tests/IndividualBuyInTest.php` exercises 400/750/1000 through PostgreSQL adapters,
+restoration in another application instance, all-in settlement, exact 2150-chip
+conservation and repeated settlement. Game-model tests use scripted decks for
+multiple side pots, tied hands, uncalled refunds, net rankings, busted players
+and button rotation.
+
+Instantiate `Application` for each request or job with one database connection. The
+same `PgUnit` implements all three transaction interfaces. Nested services use
+savepoints and never commit their caller's work. Provider calls occur only after the
+outer transaction commits, using GamePlayer's durable transfer outbox.
+
+The host authenticates credentials and supplies a verified `PlayerContext`. Current
+profile status and server-assigned claims are loaded by `HostAccess`; request JSON
+cannot grant roles or club membership. CLI identities in the demo are local fixtures,
+not an authentication protocol for a web server.
+
+For example, an engine command carries `CommandKind::Engine`, an item target, expected
+item and engine revisions, an optional current session ID, and arguments containing
+`instanceId`, `action` and engine-specific `arguments`. Joining uses the `join` action
+with a physical seat and a nullable invitation. Playing uses `act`, the game action,
+its current session revision and its typed input arguments. `Demo/Scenario` shows the
+complete executable construction sequence.
+
+`CommandGateway` checks current authorization before receipt lookup. Receipts are
+unique by actor, target and command ID. Exact replays precede stale-revision checks;
+changed bodies conflict. Responses are controller-bound, and a replaced controller
+cannot retrieve a cached private view. A newly authenticated device can read a
+redacted summary and explicitly reconnect before seeing its hand.
+
+Locks follow room, item, table, session, sorted account keys and reservation scopes.
+Only funding operations lock accounts; an ordinary game move locks the relevant
+profile and game state. Multi-table room changes prelock their complete account write
+set in sorted order. Database constraints also enforce physical seat/player identity,
+open reservation identities, command receipts and final match results.
+
+Private sessions are compact JSON stored as exact `text` bytes with separate indexed
+identity and revision metadata. No `jsonb` rewrite can reorder their keys. Public
+views and test diagnostics never include a private checkpoint, RNG state or provider
+payload. Tests compare private persistence through hashes.
+
+## Recovery and extensions
+
+A terminal move atomically stores `settling`, its validated `SettlementPlan`, a durable
+settlement job and the command receipt. `SettlementWorker` records all player/house
+returns, final histories, closed reserves, table completion and job completion in one
+transaction. Match identity makes settlement idempotent even under a different command
+key. Failed payouts leave the original job and reserves recoverable.
+
+`CardGamesProvider` maps its typed descriptors and commands to `TableService`. Its
+schema derives game options from registered CardGames modules. Another engine supplies
+its own `EngineProvider`/`EngineInstance` and joins the same unit of work. Slot and
+roulette adapters have separate schemas, actions and PostgreSQL state; neither adds
+branches to GameLobby's core.
+
+Register another trusted top-up/withdrawal provider in `PlayerServices`. It must return
+fully correlated typed results and support status lookup. `DemoProvider` illustrates
+success, refusal, pending results, outages and timeouts after a durable remote effect.
+Incoming real callbacks require signature/authenticity verification before creating
+`VerifiedProviderEvent`.
+
+Do not register `Application`, a live `PgUnit`, authenticated contexts or mutable game
+instances as Octane singletons. Connections and adapters are request/job scoped. The
+unit rejects cross-process, cross-Fiber and cross-Swoole-coroutine access to an active
+transaction. Actual Laravel Octane deployment is not part of these local tests.
+
+`continuous_table` is intentionally unavailable. A persistent placement can accept a
+new fixed roster only after its current match is fully settled.
+
+Before starting a card match, the gateway checks every occupied seat against the
+current room invitations and host permissions while holding the room, item and
+participant locks. Revoked or expired guest access rejects the entire start.
+
+Trusted hosts may inject a `TableRegistryFactory` into `Application` to supply
+model variants with `HandlesTimeout` and `HandlesCancellation`. Expiry and owner
+cancellation use those rules and atomically schedule terminal settlements. See
+`tests/TimeoutSettlementTest.php` for exact payouts and failure recovery. The
+catalogue schema continues to constrain the admitted profiles and options.
+
+The separate sibling [Octane verification host](https://github.com/p5ych0/gameOctane) installs
+this application as a dependency and tests real HTTP worker reuse and restart.

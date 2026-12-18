@@ -1,0 +1,47 @@
+{
+    "name": "p5ych0/gamelobby",
+    "description": "Independent room policies, engine registry and transactional game catalogue",
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "php": "^8.5",
+        "ext-json": "*",
+        "ext-mbstring": "*"
+    },
+    "require-dev": {
+        "nikic/php-parser": "^5.6",
+        "phpunit/phpunit": "^13.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "P5ych0\\GameLobby\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "P5ych0\\GameLobby\\Tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "lint": "find src tests scripts examples -type f -name '*.php' -print0 | xargs -0 -n 1 php -l",
+        "rules": "@php scripts/rules.php",
+        "rules:self-test": "@php scripts/check-rules.php",
+        "test": "phpunit --configuration phpunit.xml",
+        "check": [
+            "@lint",
+            "@rules",
+            "@rules:self-test",
+            "@test"
+        ],
+        "test:coverage": "@php -d pcov.enabled=1 -d pcov.directory=. vendor/bin/phpunit --configuration phpunit.xml --coverage-text=/tmp/gamelobby-coverage/summary.txt --coverage-clover=/tmp/gamelobby-coverage/clover.xml --coverage-html=/tmp/gamelobby-coverage/html --log-junit=/tmp/gamelobby-coverage/junit.xml",
+        "check:coverage": [
+            "@lint",
+            "@rules",
+            "@rules:self-test",
+            "@test:coverage"
+        ]
+    },
+    "config": {
+        "sort-packages": true
+    }
+}

@@ -1,0 +1,6 @@
+{
+    "id": "friends", "visibility": "private", "minItems": 0, "maxItems": 1,
+    "engines": {"cards": {"minItems": 0, "maxItems": 1, "profiles": {
+        "preferans-sochi": {"players": [3], "required": {"mode": "score_only"}}
+    }}}
+}
