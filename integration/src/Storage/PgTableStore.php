@@ -45,7 +45,10 @@ final readonly class PgTableStore implements TableStore
         $marks = implode(',', array_fill(0, count($ids), '?'));
         $keys = array_map(static fn (InstanceId $id): string => $id->value, $ids);
         $views = [];
-        foreach ($this->sql->rows("SELECT id, revision, status, listing FROM game_tables WHERE id IN ($marks)", $keys) as $row) {
+        foreach ($this->sql->rows("SELECT t.id, t.revision, t.status, t.listing,
+            (t.status <> 'waiting' OR t.listing #>> '{data,start_policy}' <> 'owner'
+                OR p.document::json->>'status' = 'active') AS starter_available
+            FROM game_tables t LEFT JOIN player_records p ON p.kind = 'profile' AND p.id = t.owner_id WHERE t.id IN ($marks)", $keys) as $row) {
             $data = json_decode($row['listing'], true, 16, JSON_THROW_ON_ERROR);
             if ($data['id'] !== $row['id'] || $data['revision'] !== (int) $row['revision'] || $data['data']['status'] !== $row['status']) {
                 throw new DomainException('Stale public table metadata.');
@@ -54,7 +57,7 @@ final readonly class PgTableStore implements TableStore
             if (!is_int($occupied) || $occupied < 0) {
                 throw new DomainException('Invalid public seat count.');
             }
-            $views[$row['id']] = new ItemView(new InstanceId($row['id']), $data['revision'], $data['busy'], $data['accepting'],
+            $views[$row['id']] = new ItemView(new InstanceId($row['id']), $data['revision'], $data['busy'], $data['accepting'] && $row['starter_available'],
                 $data['freeSeats'], $data['entry'] === null ? null : Domain::fromArray($data['entry']),
                 ['status' => $row['status'], 'occupied' => $occupied], $row['status'] === 'closed');
         }

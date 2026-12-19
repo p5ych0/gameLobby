@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace P5ych0\GameIntegration\Storage;
 
+use Closure;
 use DomainException;
 use P5ych0\GamePlayer\History\HistoryPage;
 use P5ych0\GamePlayer\History\HistoryQuery;
@@ -29,6 +30,11 @@ final readonly class PgPlayerStore implements PlayerStore
     public function transaction(): PgUnit
     {
         return $this->unit;
+    }
+
+    public function readSnapshot(Closure $operation): mixed
+    {
+        return $this->unit->readSnapshot($operation);
     }
 
     public function lock(RecordKind $kind, array $keys): void

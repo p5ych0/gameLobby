@@ -38,6 +38,7 @@ final readonly class SeatRows
         foreach ($table->seats() as $seat) {
             if ($table->status() === TableStatus::Waiting) {
                 $deadlines[] = $seat->reservation?->request->expiresAt;
+                $deadlines[] = $seat->confirmationUntil;
                 $deadlines[] = $seat->disconnectedUntil;
             } elseif ($table->status() === TableStatus::Running && $seat->disconnectedUntil !== null
                 && !$table->match()->timeoutProcessed($seat->playerId, $seat->disconnectedUntil)) {

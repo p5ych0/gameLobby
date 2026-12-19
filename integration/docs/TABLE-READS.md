@@ -222,3 +222,50 @@ account locks include that identity in the ordinary deterministic lock order.
 start until the winning table settles. `HouseBankTest` fixes the shoe only in
 the test and checks an eleven-chip natural. The 3:2 net gain is 33 half-chip
 units, leaving personal and house balances of 3033 and 1967 after replay.
+
+### Personal admission and confirmation deadlines
+
+Waiting tables using owner-only start temporarily refuse new holds while their
+owner profile is blocked, including owners who are not seated. Commands pin that
+profile under the existing account-before-profile lock order and recheck admission.
+Public catalogue availability applies the same predicate in SQL and batched listing
+reads. Room suspension remains independent; reactivating an owner does not reopen
+an administratively paused room. Active games retain their continuation rules.
+
+Personal detail reads omit `join` or unfunded `ready` when the player's available
+balance cannot cover the chosen contribution (the minimum for an unseated player).
+`data.funding_requirement` explains `reason`, `action`, `asset`, `unit`,
+`units_per_chip`, `required`, `available`, and `deficit`. Amounts are exact accounting
+units: 200 units is 100 CHIP. Existing holds are not charged twice. This personal
+projection does not change public availability and is not read for catalogue rows.
+Command execution still performs authoritative reservation checks.
+
+Each personal summary computes the deficit once and uses that same wallet
+observation for both action availability and the funding explanation. A concurrent
+credit becomes visible on the next read; this does not promise a transaction-wide
+snapshot of the entire view. If new individual contribution limits exclude a
+retained seat's old amount, no `ready` funding hint is shown: adding funds cannot
+make that amount valid, and the existing leave/rejoin contract still applies.
+
+Changing reserved-play terms releases the existing hold once and gives an unfunded
+seat the configured reservation interval to confirm again. This deadline is saved
+in the table checkpoint and scheduled for maintenance. Reads, reconnects and
+repeated configuration cannot extend it; an earlier disconnect still expires first.
+
+### Stale public projections and active invitation deadlines
+
+Combined seat-count and entry filters apply their predicates only when the public
+table ID, revision and status agree with the authoritative metadata. A missing or
+stale summary remains a candidate for the normal batched consistency check; it must
+not silently disappear because its obsolete seat count or entry interval fails a
+filter. Valid nonmatching rows are still rejected in SQL before the page limit.
+Room visibility, exclusive cursors and reads without private checkpoints remain
+unchanged. `StaleCardCriteriaTest` covers explicit/mixed engines, combined criteria,
+missing summaries and legitimate empty pages.
+
+Invitation deadlines contribute to `maintenance_time` only for waiting tables.
+Running and paused matches keep their continuation rights after ordinary expiry.
+Profile changes and explicit access revocation still wake them through the existing
+triggers; disconnect deadlines and periodic safety checks remain scheduled.
+`ActiveGrantScheduleTest` covers multiple ordinary moves and a paused match;
+`WorkScheduleTest` retains expiry-during-check coverage for waiting tables.

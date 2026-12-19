@@ -27,14 +27,28 @@ final readonly class WorkSchedule
 
         return $this->unit->run(fn (): array => $this->sql->rows(<<<'SQL'
             WITH due AS (
-                SELECT kind, subject FROM work_schedule
+                SELECT kind, subject, ready_at FROM work_schedule
                 WHERE kind = ? AND ready_at <= work_time()
                 ORDER BY ready_at, subject LIMIT ? FOR UPDATE SKIP LOCKED
-            )
+            ), claimed AS (
             UPDATE work_schedule w SET lease = ?, ready_at = work_time() + ?
             FROM due WHERE w.kind = due.kind AND w.subject = due.subject
-            RETURNING w.kind, w.subject, w.lease
+            RETURNING w.kind, w.subject, w.lease, due.ready_at AS priority
+            ) SELECT kind, subject, lease FROM claimed ORDER BY priority, subject
             SQL, [$kind, self::BATCH, bin2hex(random_bytes(16)), self::LEASE_SECONDS]));
+    }
+
+    /** Revalidate immediately before dispatch; elapsed or replaced batch tokens cannot start work. */
+    public function start(array $work): bool
+    {
+        if ($this->unit->active()) {
+            throw new DomainException('Work must start outside business transactions.');
+        }
+
+        return $this->unit->run(fn (): bool => $this->lockLease($work) && $this->sql->execute(<<<'SQL'
+            UPDATE work_schedule SET ready_at = work_time() + ?
+            WHERE kind = ? AND subject = ? AND lease = ? AND ready_at > work_time()
+            SQL, [self::LEASE_SECONDS, $work['kind'], $work['subject'], $work['lease']])->rowCount() === 1);
     }
 
     public function item(string $table): string
@@ -48,18 +62,26 @@ final readonly class WorkSchedule
     /** A save replaces the token in the business transaction. Only an unchanged table needs acknowledgement. */
     public function checked(array $work, int $startedAt): void
     {
-        $this->unit->run(fn (): mixed => $this->sql->execute(<<<'SQL'
+        $this->unit->run(fn (): bool => $this->lockLease($work) && $this->sql->execute(<<<'SQL'
             UPDATE work_schedule SET ready_at = maintenance_time(subject, deadline, ?), failures = 0, lease = NULL
-            WHERE kind = 'maintenance' AND subject = ? AND lease = ?
+            WHERE kind = 'maintenance' AND subject = ? AND lease = ? AND ready_at > work_time()
             SQL, [$startedAt, $work['subject'], $work['lease']]));
     }
 
     public function failed(array $work): void
     {
-        $this->unit->run(fn (): mixed => $this->sql->execute(<<<'SQL'
+        $this->unit->run(fn (): bool => $this->lockLease($work) && $this->sql->execute(<<<'SQL'
             UPDATE work_schedule SET ready_at = work_time() + least(?, 2 << least(8, failures)),
                 failures = failures + 1, lease = NULL
-            WHERE kind = ? AND subject = ? AND lease = ?
+            WHERE kind = ? AND subject = ? AND lease = ? AND ready_at > work_time()
             SQL, [self::MAX_RETRY_SECONDS, $work['kind'], $work['subject'], $work['lease']]));
+    }
+
+    /** The expiry UPDATE gets a fresh statement clock after any row-lock wait. */
+    private function lockLease(array $work): bool
+    {
+        return $this->sql->one('SELECT subject FROM work_schedule
+            WHERE kind = ? AND subject = ? AND lease = ? FOR UPDATE',
+            [$work['kind'], $work['subject'], $work['lease']]) !== null;
     }
 }

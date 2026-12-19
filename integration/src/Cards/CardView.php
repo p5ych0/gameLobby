@@ -33,7 +33,7 @@ final readonly class CardView
     public function listing(Table $table): ItemView
     {
         return $this->build($table->id, $table->revision(), $table->config(), $table->status(), count($table->seats()),
-            $table->draining(), ['status' => $table->status()->value, 'occupied' => count($table->seats())]);
+            $table->draining(), ['status' => $table->status()->value, 'occupied' => count($table->seats()), 'start_policy' => $table->config()->startPolicy->value]);
     }
 
     private function busy(TableStatus $status): bool

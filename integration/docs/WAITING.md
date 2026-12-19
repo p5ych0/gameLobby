@@ -56,6 +56,14 @@ eligible for an active profile. A due hold or disconnect deadline still takes pr
 hold is recorded as expired. The roster, balances, journal, history, public
 listing and item revision commit together. A failed write rolls all of them back.
 
+Room-wide configuration and closure prelock the accounts of every waiting
+`profile_reserved` seat before any participant profile, including seats whose
+old hold was released for reconfirmation. Nested table operations acquire those
+same account locks even without a current hold. Omitting them from the room-wide
+set would invert account/profile order against a concurrent top-up. The
+`RoomAccountLockTest` regression synchronizes real independent connections at
+that boundary and requires both commands to complete without a deadlock.
+
 The job operates as the system and returns no private view. Once a match
 starts, invitation expiry alone cannot remove a participant. Explicit
 revocation still follows the separate active-session suspension protocol.

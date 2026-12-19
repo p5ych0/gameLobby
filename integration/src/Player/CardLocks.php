@@ -6,6 +6,8 @@ namespace P5ych0\GameIntegration\Player;
 
 use P5ych0\CardGames\Table\HouseAccount;
 use P5ych0\CardGames\Table\Table;
+use P5ych0\CardGames\Table\StartPolicy;
+use P5ych0\CardGames\Table\TableStatus;
 use P5ych0\CardGames\Table\TableMode;
 use P5ych0\CardGames\Table\TableOperation;
 use P5ych0\GameIntegration\Storage\PgPlayerStore;
@@ -44,6 +46,10 @@ final readonly class CardLocks
     private function participants(Table $table, TableOperation $operation): array
     {
         $ids = [];
+        if ($table->status() === TableStatus::Waiting && $table->config()->startPolicy === StartPolicy::Owner
+            && in_array($operation, [TableOperation::Join, TableOperation::Ready, TableOperation::Start], true)) {
+            $ids[] = $table->ownerId;
+        }
         if (in_array($operation, [TableOperation::Start, TableOperation::Settle, TableOperation::Close, TableOperation::Expire], true)) {
             foreach ($table->seats() as $seat) {
                 $ids[] = $seat->playerId;

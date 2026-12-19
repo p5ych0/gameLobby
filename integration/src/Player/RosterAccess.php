@@ -11,6 +11,7 @@ use P5ych0\CardGames\Table\TableActor;
 use P5ych0\CardGames\Table\TableOperation;
 use P5ych0\GameIntegration\Runtime\Clock;
 use P5ych0\GameIntegration\Storage\PgTableStore;
+use P5ych0\GameIntegration\Storage\PgPlayerStore;
 use P5ych0\GameIntegration\Storage\Sql;
 use P5ych0\GameLobby\Access\RoomAccess;
 use P5ych0\GameLobby\Catalog\ItemStatus;
@@ -30,7 +31,7 @@ final readonly class RosterAccess
     public function canPrepare(Table $table, TableActor $player): bool
     {
         $room = $this->admittingRoom($table);
-        if ($room === null || $player->isSystem()) {
+        if ($room === null || $player->isSystem() || !(new CardAdmission(new PgPlayerStore($this->tables->transaction())))->starterAvailable($table)) {
             return false;
         }
         $actor = $this->access->current(new PlayerContext(new PlayerId($player->playerId), $player->controllerId));

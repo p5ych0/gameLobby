@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace P5ych0\GameIntegration\Command;
 
+use P5ych0\CardGames\Table\TableMode;
 use P5ych0\GameIntegration\Cards\CardRuntime;
 use P5ych0\GameIntegration\Storage\PgPlayerStore;
 use P5ych0\GameLobby\Catalog\RoomItem;
@@ -55,7 +56,8 @@ final readonly class RoomOperationLocks
             }
             foreach ($table->seats() as $seat) {
                 $profiles[] = $seat->playerId;
-                if ($seat->reservation !== null) {
+                // Nested table operations lock unconfirmed seats too, before touching profiles.
+                if ($table->config()->funding->mode === TableMode::ProfileReserved) {
                     $keys[] = (new AccountKey(new PlayerId($seat->playerId), new AssetId('CHIP')))->value;
                 }
             }

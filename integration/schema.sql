@@ -222,6 +222,7 @@ $$;
 CREATE FUNCTION maintenance_time(target text, deadline bigint, checked_at bigint) RETURNS bigint LANGUAGE sql STABLE AS $$
     SELECT least(deadline, work_time() + 1800 + abs(hashtext(target)::bigint) % 1800,
         (SELECT min(g.expires_at) FROM table_seats s
+         JOIN game_tables t ON t.id = s.table_id AND t.status = 'waiting'
          JOIN catalog_records i ON i.kind = 'item' AND i.engine_id = 'cards' AND i.instance_id = s.table_id
          JOIN room_grants g ON g.room_id = i.room_id AND g.recipient = s.player_id
          WHERE s.table_id = target AND (checked_at IS NULL OR g.expires_at > checked_at)))

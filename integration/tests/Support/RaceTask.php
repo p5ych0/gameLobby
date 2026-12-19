@@ -44,6 +44,7 @@ final readonly class RaceTask
                 new OperationId($data['original']), new OperationId($data['id']), $this->app->clock->now()),
             'command' => $this->app->commands->execute($actor, (new CommandData())->decode($data['command'])),
             'withdraw' => (new Scenario($this->app))->withdraw($actor, $data['chips'], $data['id']),
+            'settlement-replay' => (new SettlementReplay())->run($this->app, $data['result'], $data['reverse']),
             'settle' => $this->app->settlements->run($data['matchId']),
             'expire' => (new TableMaintenance($this->app->cards->runtime, new CatalogRepository(new PgCatalogStore($this->app->unit))))->expire(new ItemId($data['itemId'])),
             default => throw new DomainException('Unknown race task.'),

@@ -120,7 +120,10 @@ final readonly class PgCatalogStore implements CatalogStore
     /** Match placement rules for known public projections. Other engines retain the core filter. */
     private function availability(ItemFilter $filter, bool $openRoomsOnly): string
     {
-        $cards = "(SELECT (t.listing->>'accepting')::boolean FROM game_tables t
+        $cards = "(SELECT (t.listing->>'accepting')::boolean AND
+            (t.status <> 'waiting' OR t.listing #>> '{data,start_policy}' <> 'owner'
+                OR (SELECT p.document::json->>'status' = 'active' FROM player_records p
+                    WHERE p.kind = 'profile' AND p.id = t.owner_id)) FROM game_tables t
             WHERE t.id = catalog_records.instance_id AND t.id = t.listing->>'id'
             AND t.revision = (t.listing->>'revision')::bigint AND t.status = t.listing #>> '{data,status}')";
         $demo = '(SELECT NOT d.closed AND NOT d.busy FROM demo_engines d
@@ -170,7 +173,10 @@ final readonly class PgCatalogStore implements CatalogStore
             return '';
         }
         // A scalar lookup on the unique table ID preserves ordered, early-stop catalogue reads.
-        $match = '(SELECT '.implode(' AND ', $criteria).' FROM game_tables t WHERE t.id = catalog_records.instance_id)';
+        $match = "(SELECT CASE WHEN t.id = t.listing->>'id'
+            AND t.revision = (t.listing->>'revision')::bigint AND t.status = t.listing #>> '{data,status}'
+            THEN COALESCE((".implode(' AND ', $criteria)."), FALSE) END
+            FROM game_tables t WHERE t.id = catalog_records.instance_id) IS NOT FALSE";
 
         return $filter->engine === null ? " AND (engine_id <> 'cards' OR ".$match.')' : ' AND '.$match;
     }

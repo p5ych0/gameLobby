@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace P5ych0\GameIntegration\Cards;
 
 use DomainException;
+use P5ych0\GameIntegration\Player\CardAdmission;
+use P5ych0\GameIntegration\Storage\PgPlayerStore;
 use P5ych0\CardGames\Table\Table;
 use P5ych0\CardGames\Table\TableActor;
 use P5ych0\CardGames\Table\TableCommand;
@@ -37,7 +39,16 @@ final readonly class CardInstance implements EngineInstance, SessionAccess
         $table = $this->runtime->store->find($this->id->value);
         $view = $this->view($table, $viewer);
 
-        return $this->runtime->views->from($view, $this->actions($table, $viewer, $view));
+        $deficit = $this->deficit($table, $viewer);
+        $result = $this->runtime->views->from($view, $this->actions($table, $viewer, $deficit, $view));
+        $admission = new CardAdmission(new PgPlayerStore($this->runtime->unit));
+        $data = $result->data;
+        if ($deficit !== null) {
+            $data['funding_requirement'] = $deficit;
+        }
+
+        return new ItemView($result->id, $result->revision, $result->busy,
+            $result->accepting && $admission->starterAvailable($table), $result->freeSeats, $result->entry, $data, $result->closed);
     }
 
     private function view(Table $table, AccessContext $actor): TableView
@@ -78,10 +89,18 @@ final readonly class CardInstance implements EngineInstance, SessionAccess
 
     public function availableActions(AccessContext $actor): ActionList
     {
-        return $this->actions($this->runtime->store->find($this->id->value), $actor);
+        $table = $this->runtime->store->find($this->id->value);
+
+        return $this->actions($table, $actor, $this->deficit($table, $actor));
     }
 
-    private function actions(Table $table, AccessContext $actor, ?TableView $view = null): ActionList
+    private function deficit(Table $table, AccessContext $actor): ?array
+    {
+        return $actor->profileActive
+            ? (new CardAdmission(new PgPlayerStore($this->runtime->unit)))->deficit($table, $actor->playerId) : null;
+    }
+
+    private function actions(Table $table, AccessContext $actor, ?array $deficit, ?TableView $view = null): ActionList
     {
         if (!$actor->profileActive) {
             return new ActionList();
@@ -92,7 +111,12 @@ final readonly class CardInstance implements EngineInstance, SessionAccess
         }
         $view ??= $this->view($table, $actor);
 
-        return (new CardActions())->from($view, $actor->playerId);
+        $actions = (new CardActions())->from($view, $actor->playerId)->actions;
+        if ($deficit !== null) {
+            unset($actions[$deficit['action']]);
+        }
+
+        return new ActionList(...array_values($actions));
     }
 
     public function execute(AuthorizedCommand $command): CommandResult
@@ -102,7 +126,7 @@ final readonly class CardInstance implements EngineInstance, SessionAccess
             throw new DomainException('A command targets another engine instance.');
         }
         $before = $this->runtime->store->find($this->id->value);
-        $this->actions($before, $command->actor)->get($command->action);
+        $this->actions($before, $command->actor, $this->deficit($before, $command->actor))->get($command->action);
         if ($command->sessionId !== null && $command->sessionId !== $before->match()?->context->sessionId) {
             throw new DomainException('The command targets another session.');
         }
@@ -121,7 +145,7 @@ final readonly class CardInstance implements EngineInstance, SessionAccess
             $this->recordMatch($before);
         }
 
-        return new CommandResult($this->runtime->views->from($view, (new CardActions())->from($view, $command->actor->playerId)));
+        return new CommandResult($this->summary($command->actor));
     }
 
     private function recordMatch(Table $before): void

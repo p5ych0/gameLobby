@@ -79,6 +79,21 @@ final class PgUnit implements TableTransaction, LobbyTransaction, PlayerTransact
         }
     }
 
+    /** Never upgrade or finish a transaction belonging to a caller. */
+    public function readSnapshot(Closure $operation): mixed
+    {
+        $this->requireOwner();
+        if ($this->active() || $this->pdo->inTransaction()) {
+            throw new DomainException('A read snapshot requires a separate transaction.');
+        }
+
+        return $this->run(function () use ($operation): mixed {
+            $this->pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+
+            return $operation();
+        });
+    }
+
     private function begin(bool $outer, string $savepoint): void
     {
         if ($outer) {

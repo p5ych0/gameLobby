@@ -105,3 +105,19 @@ shared host load. They verify bounded reads on this dataset. Small changes
 in wall time may reflect load. The benchmark's `before_median_ms` and
 `after_median_ms` fields compare full scan and indexed page in a single run.
 The table above compares the indexed field across the two runs.
+
+## Consistent ledger reconciliation
+
+`LedgerAudit::verify` uses `PlayerStore::readSnapshot`. PostgreSQL starts an
+independent REPEATABLE READ READ ONLY transaction; invoking it from an existing
+transaction fails without committing, rolling back, or changing that transaction.
+Concurrent writers remain unblocked by the audit reads. Owner movement documents
+include `correction_of` (original journal ID for corrections; null otherwise).
+
+Run `bash scripts/check.sh audit` for a guarded disposable PostgreSQL benchmark of
+full ledger reconstruction at 1,000, 10,000 and 100,000 journal entries. Fixture
+insertion is excluded from elapsed reconstruction time. Output includes peak PHP
+memory and a deterministic result hash for comparison with the independent
+GamePlayer MemoryStore benchmark. Older source without `applyInPlace` is limited
+to 1,000 entries in this full-rebuild mode; larger old projection-loop measurements
+have their own explicit time budget and report incomplete runs.

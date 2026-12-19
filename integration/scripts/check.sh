@@ -3,7 +3,7 @@ set -euo pipefail
 if [[ ${1:-} != --container ]]; then
     cd -- "$(dirname -- "$0")/.."
     mode=${1:-check}
-    [[ $mode == check || $mode == demo || $mode == coverage || $mode == benchmark || $mode == catalog ]]
+    [[ $mode == check || $mode == demo || $mode == coverage || $mode == benchmark || $mode == catalog || $mode == audit ]]
     CUID=${CUID:-$(id -u)}
     CGID=${CGID:-$(id -g)}
     INTEGRATION_RUN="$(date -u +%s)-$$-${RANDOM}"
@@ -46,6 +46,8 @@ if [[ ${2:-check} == demo ]]; then
     php examples/demo.php
 elif [[ ${2:-check} == catalog ]]; then
     php scripts/catalog.php
+elif [[ ${2:-check} == audit ]]; then
+    php -d memory_limit=1536M scripts/audit-benchmark.php
 elif [[ ${2:-check} == benchmark ]]; then
     php -d memory_limit=1536M scripts/benchmark.php
 elif [[ ${2:-check} == coverage ]]; then
