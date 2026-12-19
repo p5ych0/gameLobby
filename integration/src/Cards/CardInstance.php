@@ -5,14 +5,11 @@ declare(strict_types=1);
 namespace P5ych0\GameIntegration\Cards;
 
 use DomainException;
-use P5ych0\GameIntegration\Player\CardAdmission;
-use P5ych0\GameIntegration\Storage\PgPlayerStore;
 use P5ych0\CardGames\Table\Table;
 use P5ych0\CardGames\Table\TableActor;
 use P5ych0\CardGames\Table\TableCommand;
 use P5ych0\CardGames\Table\TableOperation;
 use P5ych0\CardGames\Table\TableStatus;
-use P5ych0\CardGames\Table\TableView;
 use P5ych0\GameLobby\Access\AccessContext;
 use P5ych0\GameLobby\Catalog\Room;
 use P5ych0\GameLobby\Engine\ActionList;
@@ -37,28 +34,15 @@ final readonly class CardInstance implements EngineInstance, SessionAccess
     public function summary(AccessContext $viewer): ItemView
     {
         $table = $this->runtime->store->find($this->id->value);
-        $view = $this->view($table, $viewer);
-
-        $deficit = $this->deficit($table, $viewer);
-        $result = $this->runtime->views->from($view, $this->actions($table, $viewer, $deficit, $view));
-        $admission = new CardAdmission(new PgPlayerStore($this->runtime->unit));
+        $offer = $this->offer($table, $viewer);
+        $result = $this->runtime->views->from($offer->view, $offer->actions);
         $data = $result->data;
-        if ($deficit !== null) {
-            $data['funding_requirement'] = $deficit;
+        if ($offer->deficit !== null) {
+            $data['funding_requirement'] = $offer->deficit;
         }
 
         return new ItemView($result->id, $result->revision, $result->busy,
-            $result->accepting && $admission->starterAvailable($table), $result->freeSeats, $result->entry, $data, $result->closed);
-    }
-
-    private function view(Table $table, AccessContext $actor): TableView
-    {
-        $seat = $table->seat($actor->playerId);
-        if (!$actor->profileActive || ($seat !== null && $seat->controllerId !== $actor->controllerId)) {
-            return $this->runtime->view($table, TableActor::system());
-        }
-
-        return $this->runtime->view($table, $this->runtime->actors->from($actor));
+            $result->accepting && $offer->starterAvailable, $result->freeSeats, $result->entry, $data, $result->closed);
     }
 
     public function participation(AccessContext $actor): ?Participation
@@ -91,32 +75,35 @@ final readonly class CardInstance implements EngineInstance, SessionAccess
     {
         $table = $this->runtime->store->find($this->id->value);
 
-        return $this->actions($table, $actor, $this->deficit($table, $actor));
+        return $this->offer($table, $actor)->actions;
     }
 
-    private function deficit(Table $table, AccessContext $actor): ?array
+    private function offer(Table $table, AccessContext $actor): CardOffer
     {
-        return $actor->profileActive
-            ? (new CardAdmission(new PgPlayerStore($this->runtime->unit)))->deficit($table, $actor->playerId) : null;
-    }
+        $admission = $this->runtime->rosterAccess->admission;
+        [$viewer, $player] = $this->runtime->rosterAccess->viewer($actor);
+        $starter = $admission->starterAvailable($table, $viewer);
+        $seat = $table->seat($viewer->playerId);
+        $otherDevice = $seat !== null && $seat->controllerId !== $viewer->controllerId;
+        if (!$viewer->profileActive || $otherDevice) {
+            $view = $this->runtime->view($table, TableActor::system(), $viewer, $starter);
+            $actions = $viewer->profileActive
+                ? new ActionList(new EngineAction('reconnect', 'Take control on this authenticated device', ActionPurpose::Play))
+                : new ActionList();
 
-    private function actions(Table $table, AccessContext $actor, ?array $deficit, ?TableView $view = null): ActionList
-    {
-        if (!$actor->profileActive) {
-            return new ActionList();
+            return new CardOffer($view, $actions, $starter);
         }
-        $seat = $table->seat($actor->playerId);
-        if ($seat !== null && $seat->controllerId !== $actor->controllerId) {
-            return new ActionList(new EngineAction('reconnect', 'Take control on this authenticated device', ActionPurpose::Play));
-        }
-        $view ??= $this->view($table, $actor);
 
-        $actions = (new CardActions())->from($view, $actor->playerId)->actions;
+        $view = $this->runtime->view($table, $player, $viewer, $starter);
+        $actions = (new CardActions())->from($view, $viewer->playerId);
+        $deficit = $admission->deficit($table, $viewer->playerId, $actions);
         if ($deficit !== null) {
-            unset($actions[$deficit['action']]);
+            $available = $actions->actions;
+            unset($available[$deficit['action']]);
+            $actions = new ActionList(...array_values($available));
         }
 
-        return new ActionList(...array_values($actions));
+        return new CardOffer($view, $actions, $starter, $deficit);
     }
 
     public function execute(AuthorizedCommand $command): CommandResult
@@ -126,7 +113,7 @@ final readonly class CardInstance implements EngineInstance, SessionAccess
             throw new DomainException('A command targets another engine instance.');
         }
         $before = $this->runtime->store->find($this->id->value);
-        $this->actions($before, $command->actor, $this->deficit($before, $command->actor))->get($command->action);
+        $this->offer($before, $command->actor)->actions->get($command->action);
         if ($command->sessionId !== null && $command->sessionId !== $before->match()?->context->sessionId) {
             throw new DomainException('The command targets another session.');
         }

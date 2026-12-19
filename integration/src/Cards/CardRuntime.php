@@ -17,6 +17,7 @@ use P5ych0\GameIntegration\Player\CardLocks;
 use P5ych0\GameIntegration\Player\RosterAccess;
 use P5ych0\GameIntegration\Storage\PgTableStore;
 use P5ych0\GameIntegration\Storage\PgUnit;
+use P5ych0\GameLobby\Access\AccessContext;
 
 /** Shared within one request only; no actor, table aggregate or game session is retained. */
 final readonly class CardRuntime
@@ -28,10 +29,15 @@ final readonly class CardRuntime
     {
     }
 
-    public function view(Table $table, TableActor $actor): TableView
+    public function view(Table $table, TableActor $actor, AccessContext $viewer, bool $starterAvailable): TableView
     {
         (new TableAccess())->requireView($table, $actor, $this->clock->now());
 
-        return (new TableProjection($this->clock, $this->rosterAccess->canStart(...), $this->rosterAccess->canPrepare(...)))->view($table, $actor);
+        // This decision belongs to this projection only. TableService rechecks it under lock.
+        $prepare = fn (Table $target, TableActor $player): bool => $player === $actor
+            && $this->rosterAccess->permitsPreparation($target, $viewer, $starterAvailable);
+        $start = fn (Table $target): bool => $this->rosterAccess->canStart($target, $viewer);
+
+        return (new TableProjection($this->clock, $start, $prepare))->view($table, $actor);
     }
 }

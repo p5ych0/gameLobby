@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace P5ych0\GameIntegration\Tests;
 
 use PDO;
+use PDOStatement;
 use P5ych0\GameIntegration\Application;
 use P5ych0\GameIntegration\Storage\Connection;
-use P5ych0\GameIntegration\Tests\Support\AccountReadBarrierStatement;
 use P5ych0\GameIntegration\Tests\Support\IntegrationTestCase;
+use P5ych0\GameIntegration\Tests\Support\PlayerReadBarrierStatement;
 use P5ych0\GameLobby\Identity\ItemId;
 use P5ych0\GamePlayer\Funds\AccountKey;
 use P5ych0\GamePlayer\Funds\AssetId;
@@ -17,6 +18,7 @@ use P5ych0\GamePlayer\Funds\JournalEntry;
 use P5ych0\GamePlayer\Funds\LedgerLine;
 use P5ych0\GamePlayer\Funds\MoneyBook;
 use P5ych0\GamePlayer\Identity\OperationId;
+use P5ych0\GamePlayer\Storage\RecordKind;
 
 final class PersonalFundingSnapshotTest extends IntegrationTestCase
 {
@@ -35,9 +37,13 @@ final class PersonalFundingSnapshotTest extends IntegrationTestCase
         };
         $key = (new AccountKey($s->second->player, new AssetId('CHIP')))->value;
         $pdo = $this->app->unit->connection();
-        $pdo->setAttribute(PDO::ATTR_STATEMENT_CLASS, [AccountReadBarrierStatement::class, [$key, $barrier]]);
-        $actor = $this->app->players->access->current($s->second);
-        $view = $this->app->lobby->views->item(new ItemId('holdem-one'), $actor)->engine;
+        $pdo->setAttribute(PDO::ATTR_STATEMENT_CLASS, [PlayerReadBarrierStatement::class, [RecordKind::Account, $key, $barrier]]);
+        try {
+            $actor = $this->app->players->access->current($s->second);
+            $view = $this->app->lobby->views->item(new ItemId('holdem-one'), $actor)->engine;
+        } finally {
+            $pdo->setAttribute(PDO::ATTR_STATEMENT_CLASS, [PDOStatement::class]);
+        }
         self::assertNotContains('join', $view->data['actions']);
         self::assertArrayHasKey('funding_requirement', $view->data);
         self::assertSame(1000, $view->data['funding_requirement']['available']);

@@ -11,8 +11,8 @@ use P5ych0\CardGames\Table\TableActor;
 use P5ych0\CardGames\Table\TableOperation;
 use P5ych0\GameIntegration\Runtime\Clock;
 use P5ych0\GameIntegration\Storage\PgTableStore;
-use P5ych0\GameIntegration\Storage\PgPlayerStore;
 use P5ych0\GameIntegration\Storage\Sql;
+use P5ych0\GameLobby\Access\AccessContext;
 use P5ych0\GameLobby\Access\RoomAccess;
 use P5ych0\GameLobby\Catalog\ItemStatus;
 use P5ych0\GameLobby\Catalog\Room;
@@ -24,26 +24,47 @@ use P5ych0\GamePlayer\Profile\PlayerContext;
 final readonly class RosterAccess
 {
     public function __construct(private PgTableStore $tables, private HostAccess $access, private Clock $clock,
-        private CardLocks $locks, private CardFunding $funding)
+        private CardLocks $locks, private CardFunding $funding, public CardAdmission $admission)
     {
+    }
+
+    /** @return array{AccessContext, TableActor} One projection only, including when the viewer owns the table. */
+    public function viewer(AccessContext $actor): array
+    {
+        if (!$actor->profileActive) {
+            return [AccessContext::spectator(), TableActor::system()];
+        }
+        $player = new PlayerContext(new PlayerId($actor->requirePlayer()), $actor->controllerId);
+        [$current, $profile] = $this->access->currentWithProfile($player);
+
+        return [$current, TableActor::authenticated($current->playerId, $current->controllerId, $profile->displayName)];
     }
 
     public function canPrepare(Table $table, TableActor $player): bool
     {
-        $room = $this->admittingRoom($table);
-        if ($room === null || $player->isSystem() || !(new CardAdmission(new PgPlayerStore($this->tables->transaction())))->starterAvailable($table)) {
+        if ($player->isSystem()) {
             return false;
         }
-        $actor = $this->access->current(new PlayerContext(new PlayerId($player->playerId), $player->controllerId));
+        $current = $this->access->current(new PlayerContext(new PlayerId($player->playerId), $player->controllerId));
 
-        return $actor->profileActive && (new RoomAccess())->visible($room, $actor, $this->clock->now());
+        return $this->permitsPreparation($table, $current, $this->admission->starterAvailable($table, $current));
     }
 
-    public function canStart(Table $table): bool
+    public function permitsPreparation(Table $table, AccessContext $actor, bool $starterAvailable): bool
+    {
+        if (!$starterAvailable || !$actor->profileActive) {
+            return false;
+        }
+        $room = $this->admittingRoom($table);
+
+        return $room !== null && (new RoomAccess())->visible($room, $actor, $this->clock->now());
+    }
+
+    public function canStart(Table $table, ?AccessContext $viewer = null): bool
     {
         $room = $this->admittingRoom($table);
 
-        return $room !== null && $this->admitted($table, $room);
+        return $room !== null && $this->admitted($table, $room, $viewer);
     }
 
     private function admittingRoom(Table $table): ?Room
@@ -68,10 +89,10 @@ final readonly class RosterAccess
         }
     }
 
-    private function admitted(Table $table, Room $room): bool
+    private function admitted(Table $table, Room $room, ?AccessContext $viewer = null): bool
     {
         foreach ($table->seats() as $seat) {
-            if (!$this->visible($room, $seat, requireActive: true)) {
+            if (!$this->visible($room, $seat, requireActive: true, viewer: $viewer)) {
                 return false;
             }
         }
@@ -79,9 +100,11 @@ final readonly class RosterAccess
         return $this->funding->canFundHouse($table);
     }
 
-    public function visible(Room $room, Seat $seat, bool $requireActive = false): bool
+    public function visible(Room $room, Seat $seat, bool $requireActive = false, ?AccessContext $viewer = null): bool
     {
-        $actor = $this->access->current(new PlayerContext(new PlayerId($seat->playerId), $seat->controllerId));
+        $actor = $viewer?->playerId === $seat->playerId && $viewer->controllerId === $seat->controllerId
+            ? $viewer
+            : $this->access->current(new PlayerContext(new PlayerId($seat->playerId), $seat->controllerId));
 
         return (!$requireActive || $actor->profileActive) && (new RoomAccess())->visible($room, $actor, $this->clock->now());
     }

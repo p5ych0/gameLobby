@@ -11,6 +11,7 @@ use P5ych0\GameIntegration\Storage\Sql;
 use P5ych0\GameLobby\Access\AccessContext;
 use P5ych0\GamePlayer\Identity\PlayerId;
 use P5ych0\GamePlayer\Profile\PlayerContext;
+use P5ych0\GamePlayer\Profile\PlayerProfile;
 use P5ych0\GamePlayer\Profile\ProfileRepository;
 use P5ych0\GamePlayer\Profile\ProfileStatus;
 use P5ych0\GamePlayer\Storage\RecordKind;
@@ -27,15 +28,21 @@ final readonly class HostAccess
 
     public function current(PlayerContext $verified): AccessContext
     {
+        return $this->currentWithProfile($verified)[0];
+    }
+
+    /** @return array{AccessContext, PlayerProfile} Authority and display information from one profile read. */
+    public function currentWithProfile(PlayerContext $verified): array
+    {
         HouseAccount::requirePersonal($verified->player->value);
         $profile = (new ProfileRepository($this->players))->get($verified->player);
         if ($profile->status !== ProfileStatus::Active) {
-            return AccessContext::verified($verified->player->value, $verified->controllerId, false);
+            return [AccessContext::verified($verified->player->value, $verified->controllerId, false), $profile];
         }
         $row = $this->sql->one('SELECT claims FROM host_claims WHERE player_id = ?', [$verified->player->value]);
         $claims = $row === null ? [] : json_decode($row['claims'], true, 64, JSON_THROW_ON_ERROR);
 
-        return AccessContext::verified($verified->player->value, $verified->controllerId, true, $claims);
+        return [AccessContext::verified($verified->player->value, $verified->controllerId, true, $claims), $profile];
     }
 
     /** Pin the authority used by this command through commit without taking profile locks ahead of account locks. */

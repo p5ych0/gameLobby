@@ -47,7 +47,7 @@ final readonly class CardLocks
     {
         $ids = [];
         if ($table->status() === TableStatus::Waiting && $table->config()->startPolicy === StartPolicy::Owner
-            && in_array($operation, [TableOperation::Join, TableOperation::Ready, TableOperation::Start], true)) {
+            && in_array($operation, [TableOperation::Join, TableOperation::Ready, TableOperation::Unready, TableOperation::Start], true)) {
             $ids[] = $table->ownerId;
         }
         if (in_array($operation, [TableOperation::Start, TableOperation::Settle, TableOperation::Close, TableOperation::Expire], true)) {

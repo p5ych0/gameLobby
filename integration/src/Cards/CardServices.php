@@ -9,6 +9,7 @@ use P5ych0\CardGames\Table\TableCodec;
 use P5ych0\CardGames\Table\TableRules;
 use P5ych0\CardGames\Table\TableService;
 use P5ych0\GameIntegration\Command\SettlementJobs;
+use P5ych0\GameIntegration\Player\CardAdmission;
 use P5ych0\GameIntegration\Player\CardFunding;
 use P5ych0\GameIntegration\Player\CardHistory;
 use P5ych0\GameIntegration\Player\CardLocks;
@@ -34,7 +35,8 @@ final readonly class CardServices
         $this->funding = new CardFunding($players->store, $clock);
         $policy = new ProfilePolicy($players->profiles, $players->access, $rules);
         $locks = new CardLocks($players->store);
-        $roster = new RosterAccess($store, $players->access, $clock, $locks, $this->funding);
+        $roster = new RosterAccess($store, $players->access, $clock, $locks, $this->funding,
+            new CardAdmission($players->store));
         $tables = new TableService($store, $tableRules, $clock, reservations: $this->funding, policy: $policy,
             canStart: $roster->canStart(...), canPrepare: $roster->canPrepare(...));
         $this->runtime = new CardRuntime($unit, $tables, $store, new CardConfiguration($schema, $tableRules),

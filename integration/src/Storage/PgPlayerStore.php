@@ -12,11 +12,12 @@ use P5ych0\GamePlayer\Identity\ParticipationId;
 use P5ych0\GamePlayer\Identity\PlayerId;
 use P5ych0\GamePlayer\Profile\ProfileRepository;
 use P5ych0\GamePlayer\Profile\ProfileStatus;
+use P5ych0\GamePlayer\Storage\PendingTopUpSource;
 use P5ych0\GamePlayer\Storage\PlayerStore;
 use P5ych0\GamePlayer\Storage\RecordKind;
 use P5ych0\GamePlayer\Support\ScalarData;
 
-final readonly class PgPlayerStore implements PlayerStore
+final readonly class PgPlayerStore implements PlayerStore, PendingTopUpSource
 {
     private Sql $sql;
     private PgHistory $history;
@@ -127,6 +128,17 @@ final readonly class PgPlayerStore implements PlayerStore
     {
         return $this->sql->one("SELECT 1 FROM player_records WHERE kind = 'transfer' AND player_id = ? AND state = 'pending' LIMIT 1",
             [$player->value]) !== null;
+    }
+
+    public function pendingTopUpAmounts(): iterable
+    {
+        // Reconcile from the transfer documents, independently of derived state and outbox columns.
+        $rows = $this->sql->execute("SELECT document::json->'request'->'amount' AS amount
+            FROM player_records WHERE kind = 'transfer' AND document::json->>'status' = 'pending'
+                AND document::json->>'direction' = 'top-up'");
+        while (($amount = $rows->fetchColumn()) !== false) {
+            yield json_decode($amount ?? 'null', true, 64, JSON_THROW_ON_ERROR) ?? [];
+        }
     }
 
     public function accountsOf(PlayerId $player): array

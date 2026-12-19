@@ -240,6 +240,15 @@ units: 200 units is 100 CHIP. Existing holds are not charged twice. This persona
 projection does not change public availability and is not read for catalogue rows.
 Command execution still performs authoritative reservation checks.
 
+For an owner-start waiting table, a personal summary uses the same starter
+decision for public acceptance and the preparation actions. When the owner
+is the viewer, the roster check reuses that profile for the same controller.
+A later read checks the owner again. Commands still check admission under
+lock for join, ready, unready and start.
+A funding hint is shown only if the corresponding join or ready action
+survives all other action checks. A paused room, a blocked starter, a full
+table for a guest or a disconnected seat cannot trigger a top-up hint.
+
 Each personal summary computes the deficit once and uses that same wallet
 observation for both action availability and the funding explanation. A concurrent
 credit becomes visible on the next read; this does not promise a transaction-wide

@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 namespace P5ych0\GameIntegration\Tests;
 
+use P5ych0\GameIntegration\Application;
 use P5ych0\GameIntegration\Command\CommandEnvelope;
 use P5ych0\GameIntegration\Command\CommandKind;
+use P5ych0\GameIntegration\Runtime\Clock;
 use P5ych0\GameIntegration\Tests\Support\IntegrationTestCase;
 use P5ych0\GameLobby\Engine\ItemSpec;
 use P5ych0\GameLobby\Identity\ItemId;
 use P5ych0\GameLobby\Identity\RoomId;
 use P5ych0\GamePlayer\Identity\OperationId;
+use P5ych0\GamePlayer\Profile\PlayerContext;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 final class IndividualFundingHintTest extends IntegrationTestCase
@@ -48,6 +51,37 @@ final class IndividualFundingHintTest extends IntegrationTestCase
             self::assertSame(800, $view->data['funding_requirement']['required']);
             self::assertSame(400, $view->data['funding_requirement']['deficit']);
         }
+    }
+
+    public function testReadyHintRequiresAConnectedControllerBeforeTheDeadline(): void
+    {
+        $s = $this->scenario;
+        $s->seed(400);
+        $s->add(fields: $this->fields(400));
+        $s->open();
+        $s->act('holdem-one', $s->second, 'join', ['seat' => 2, 'buy_in' => 400]);
+        $this->configure(400);
+        $s->withdraw($s->second, 200, 'reduce-available');
+        $id = new ItemId('holdem-one');
+        $actor = $this->app->players->access->current($s->second);
+        $views = $this->app->lobby->views;
+        $initial = $views->item($id, $actor)->engine;
+        self::assertSame('ready', $initial->data['funding_requirement']['action']);
+
+        $replacement = new PlayerContext($s->second->player, 'other-device');
+        $other = $views->item($id, $this->app->players->access->current($replacement))->engine;
+        self::assertSame(['reconnect'], $other->data['actions']);
+        self::assertArrayNotHasKey('funding_requirement', $other->data);
+
+        $later = new Application($this->app->unit->connection(), new Clock($this->app->clock->now() + 600));
+        $expired = $later->lobby->views->item($id, $actor)->engine;
+        self::assertContains('leave', $expired->data['actions']);
+        self::assertArrayNotHasKey('funding_requirement', $expired->data);
+
+        $s->act('holdem-one', $s->second, 'disconnect');
+        $offline = $views->item($id, $actor)->engine;
+        self::assertContains('reconnect', $offline->data['actions']);
+        self::assertArrayNotHasKey('funding_requirement', $offline->data);
     }
 
     private function configure(int $minimum): void
