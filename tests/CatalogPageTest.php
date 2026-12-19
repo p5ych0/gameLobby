@@ -9,6 +9,7 @@ use P5ych0\GameLobby\Access\AccessContext;
 use P5ych0\GameLobby\Access\RoomAudience;
 use P5ych0\GameLobby\Catalog\ItemFilter;
 use P5ych0\GameLobby\Identity\LobbyId;
+use P5ych0\GameLobby\Policy\Unit;
 use P5ych0\GameLobby\Tests\Support\LobbyScenario;
 use PHPUnit\Framework\TestCase;
 
@@ -49,6 +50,26 @@ final class CatalogPageTest extends TestCase
         self::assertSame([], $views->rooms($s->owner, new LobbyId('other')));
         $s->room('empty', $s->policy('friends'));
         self::assertSame([0, 1, 2], array_column($views->rooms($s->owner), 'itemCount'));
+    }
+
+    public function testFiltersRespectDeclaredCapabilitiesIncludingTheZeroSeatBoundary(): void
+    {
+        $s = new LobbyScenario();
+        $s->add('slot', 'slot', 'classic');
+        $s->add('wheel', 'roulette', 'european');
+        $s->add('table');
+        $s->open();
+        $viewer = AccessContext::spectator();
+        $views = $s->app->views;
+        self::assertCount(3, $views->search($viewer));
+        self::assertSame([], $views->search($viewer, new ItemFilter(engine: 'slot', freeSeats: 0)));
+        self::assertSame([], $views->search($viewer, new ItemFilter(profile: 'classic', freeSeats: 1)));
+        $stake = new ItemFilter(engine: 'roulette', entryAmount: 10, entryUnit: Unit::WholeChips);
+        self::assertSame([], $views->search($viewer, $stake));
+        $seats = $views->search($viewer, new ItemFilter(available: true, freeSeats: 0));
+        self::assertCount(1, $seats);
+        self::assertSame('table', $seats[0]->id->value);
+        self::assertSame([], $views->search($viewer, new ItemFilter(available: false, freeSeats: 0)));
     }
 
     public function testInvalidEngineIdCannotBeTruncatedByStorage(): void

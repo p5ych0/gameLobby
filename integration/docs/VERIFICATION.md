@@ -5,14 +5,14 @@ Verified locally on 2026-12-19 with PHP 8.5.11, PHPUnit 13.5.4, PCOV 1.0.12 and 
 | Gate | Result |
 | --- | --- |
 | Compose equivalent of `bash scripts/check.sh` | Passed |
-| Compose equivalent of `bash scripts/coverage.sh` | Passed, 124 tests / 890 assertions |
+| Compose equivalent of `bash scripts/coverage.sh` | Passed, 145 tests / 1300 assertions |
 | Failures / errors / skipped | 0 / 0 / 0 |
-| PHP rule checker | 104 files, zero violations |
+| PHP rule checker | 112 files, zero violations |
 | Rule checker mutation controls | All 20 invalid fixtures rejected |
-| Executable line coverage | 92.43% (1026/1110), rounded from Clover |
+| Executable line coverage | 92.19% (1074/1165), rounded from Clover |
 | Compose equivalent of `bash scripts/demo.sh` | Passed |
 
-The exact final coverage report is `../coverage/run-gsr19pg1/html/index.html`;
+The exact final coverage report is `../coverage/run-gsv19pg/html/index.html`;
 Clover, JUnit and the text report are in that directory. Coverage includes only this
 application's source. Separate race-child process coverage is not merged; standalone
 GamePlayer, GameLobby and CardGames sources have their own reports.
@@ -83,3 +83,21 @@ The integration workflow records all checked repository revisions in
 workflows exercise the changed package against the other default branches.
 This local verification used the working trees. Remote workflow runs require
 the corresponding changes to be present in their respective repositories.
+
+## Posting, admission and discovery verification
+
+The local sources were based on GameLobby `fb728c3`, GamePlayer `3e98a7d`,
+CardGames `27a77c8`, CardDeck `81a9298` and GameOctane `0d9ee7c`.
+On the original checkout, all six independent cases failed with the expected
+symptoms. These included a missing settlement after a cursor, a stale ending
+balance, a running table after a block, an invalid ready action and query
+counts of 62 and 65. The updated suite covers those cases and the following
+extensions.
+
+- [Posting order](PLAYER-READS.md) includes overlapping writes to different
+  assets, a rollback after the first payout and a retry with a new clock.
+- [Participation](WAITING.md) includes closure, blocking, reconnection,
+  expiry, simultaneous moves and settlement. All eight card profiles check
+  readiness and start availability across the hosted views.
+- [Catalogue reads](TABLE-READS.md) include a single-instance read,
+  spectator-only batches, engine capabilities and private grant filtering.

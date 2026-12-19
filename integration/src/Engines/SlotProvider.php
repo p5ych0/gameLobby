@@ -19,14 +19,13 @@ final class SlotProvider extends DemoEngineProvider
 {
     public function describe(): EngineDescriptor
     {
-        return new EngineDescriptor('slot', 'Test slot', new EngineCapabilities(false, false, true), new ProfileDefinition('classic',
+        return new EngineDescriptor(SlotInstance::ENGINE, 'Test slot', new EngineCapabilities(false, false, true), new ProfileDefinition('classic',
             new FieldDefinition('baseBetChips', new Domain(ValueType::Integer, Unit::WholeChips, 1, 100), FieldShape::Interval,
                 default: ['min' => 1, 'max' => 5]), new FieldDefinition('asset', new Domain(ValueType::Text, values: ['CHIP']), required: false)));
     }
 
     public function restore(InstanceId $id): EngineInstance
     {
-        $this->requireInstance($id);
         return new SlotInstance($this->store, $id);
     }
 }

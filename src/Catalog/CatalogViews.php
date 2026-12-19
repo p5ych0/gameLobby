@@ -83,9 +83,13 @@ final readonly class CatalogViews
     public function search(AccessContext $actor, ItemFilter $filter = new ItemFilter(), ?ItemId $after = null, int $limit = 20): array
     {
         $this->requireLimit($limit);
+        $candidates = $this->engines->candidates($filter);
+        if ($candidates === null) {
+            return [];
+        }
         $result = [];
         do {
-            $items = $this->repository->candidates($filter, $after, $limit, new RoomAudience($actor, $this->clock->now()));
+            $items = $this->repository->candidates($candidates, $after, $limit, new RoomAudience($actor, $this->clock->now()));
             $rooms = $this->repository->roomsFor($items);
             $visible = [];
             foreach ($items as $item) {

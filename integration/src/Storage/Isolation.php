@@ -39,7 +39,7 @@ final readonly class Isolation
     public function reset(): void
     {
         $this->requireCurrent();
-        $this->pdo->exec('TRUNCATE catalog_records, player_records, player_history, command_receipts, settlement_jobs, table_seats,
+        $this->pdo->exec('TRUNCATE catalog_records, room_grants, player_records, player_history, command_receipts, settlement_jobs, table_seats,
             game_sessions, game_tables, demo_engines, provider_remote, host_claims, controller_grants RESTART IDENTITY');
         $this->pdo->exec('ALTER SEQUENCE history_sequence RESTART WITH 1');
     }

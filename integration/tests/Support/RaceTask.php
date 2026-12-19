@@ -16,6 +16,7 @@ use P5ych0\GamePlayer\Funds\PlayRequest;
 use P5ych0\GamePlayer\Identity\OperationId;
 use P5ych0\GamePlayer\Identity\PlayerId;
 use P5ych0\GamePlayer\Profile\PlayerContext;
+use P5ych0\GamePlayer\Profile\ProfileStatus;
 use P5ych0\GamePlayer\Transfer\Direction;
 use P5ych0\GamePlayer\Transfer\TransferRequest;
 use P5ych0\GamePlayer\Transfer\TransferResult;
@@ -32,6 +33,7 @@ final readonly class RaceTask
     {
         $actor = new PlayerContext(new PlayerId($data['player'] ?? '1001'), $data['controller'] ?? 'device-one');
         match ($data['kind']) {
+            'status' => $this->app->players->profiles->changeStatus($actor->player, ProfileStatus::from($data['status'])),
             'activate-reserve' => $this->app->players->reserves->activate(PlayRequest::fromArray($data['request']), $data['matchId']),
             'confirm-top-up' => $this->confirm($data),
             'compensate' => (new MoneyBook($this->app->players->store))->compensate(

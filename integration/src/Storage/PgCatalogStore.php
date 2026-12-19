@@ -83,7 +83,7 @@ final readonly class PgCatalogStore implements CatalogStore
             'profile_id' => $filter->profile], $after?->value, $limit, $parameters);
     }
 
-    /** The indexed candidate and the exact deadline check must match the same invitation. */
+    /** Grant deadlines are computed only from unrevoked invitations to this recipient. */
     private function visibility(RoomAudience $audience, array &$parameters): string
     {
         if ($audience->playerId === null) {
@@ -95,11 +95,7 @@ final readonly class PgCatalogStore implements CatalogStore
             $conditions[] = 'id = ANY(ARRAY(SELECT json_array_elements_text(?::json)))';
             $parameters[] = json_encode($audience->managedRooms, JSON_THROW_ON_ERROR);
         }
-        $conditions[] = "(invitations @> ?::jsonb AND EXISTS (
-            SELECT 1 FROM jsonb_array_elements(invitations) AS invite
-            WHERE invite->>'recipient' = ? AND NOT (invite->>'revoked')::boolean
-                AND (invite->>'expiresAt')::bigint > ?))";
-        $parameters[] = json_encode([['recipient' => $audience->playerId]], JSON_THROW_ON_ERROR);
+        $conditions[] = 'id = ANY(ARRAY(SELECT room_id FROM room_grants WHERE recipient = ? AND expires_at > ?))';
         $parameters[] = $audience->playerId;
         $parameters[] = $audience->now;
 

@@ -15,7 +15,6 @@ CREATE TABLE catalog_records (
     profile_id text GENERATED ALWAYS AS (document::json #>> '{terms,spec,profile}') STORED,
     room_public boolean GENERATED ALWAYS AS (document::json #>> '{policy,visibility}' = 'public') STORED,
     room_owner text GENERATED ALWAYS AS (document::json->>'owner') STORED,
-    invitations jsonb GENERATED ALWAYS AS ((document::json->'invitations')::jsonb) STORED,
     PRIMARY KEY (kind, id)
 );
 CREATE UNIQUE INDEX one_engine_placement ON catalog_records (engine_id, instance_id) WHERE kind = 'item';
@@ -30,7 +29,38 @@ CREATE INDEX lobby_rooms ON catalog_records ((document::json->>'lobby'), id COLL
 CREATE INDEX rooms_by_id ON catalog_records (id COLLATE "C") WHERE kind = 'room';
 CREATE INDEX public_rooms ON catalog_records (id COLLATE "C") WHERE kind = 'room' AND room_public;
 CREATE INDEX owned_rooms ON catalog_records (room_owner, id COLLATE "C") WHERE kind = 'room';
-CREATE INDEX invited_rooms ON catalog_records USING gin (invitations jsonb_path_ops) WHERE kind = 'room';
+-- A profile implies an engine and kind. Independent estimates can hide the early-stop plan.
+CREATE STATISTICS catalogue_filters (mcv, dependencies) ON kind, status, engine_id, profile_id FROM catalog_records;
+
+-- A guest can have many obsolete invitations. Keep the last unrevoked deadline
+-- per room and recipient so an index range excludes every expired grant.
+CREATE TABLE room_grants (
+    room_id text NOT NULL,
+    recipient text NOT NULL,
+    expires_at bigint NOT NULL,
+    PRIMARY KEY (room_id, recipient)
+);
+CREATE INDEX current_grants ON room_grants (recipient, expires_at) INCLUDE (room_id);
+
+CREATE FUNCTION project_grants() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP <> 'INSERT' THEN
+        DELETE FROM room_grants WHERE room_id = OLD.id;
+    END IF;
+    IF TG_OP <> 'DELETE' THEN
+        INSERT INTO room_grants (room_id, recipient, expires_at)
+        SELECT NEW.id, invite->>'recipient', max((invite->>'expiresAt')::bigint)
+        FROM json_array_elements(NEW.document::json->'invitations') AS invite
+        WHERE NOT (invite->>'revoked')::boolean
+        GROUP BY invite->>'recipient';
+    END IF;
+    RETURN NULL;
+END;
+$$;
+CREATE TRIGGER refresh_grants AFTER INSERT OR UPDATE OF document ON catalog_records
+    FOR EACH ROW WHEN (NEW.kind = 'room') EXECUTE FUNCTION project_grants();
+CREATE TRIGGER clear_grants AFTER DELETE ON catalog_records
+    FOR EACH ROW WHEN (OLD.kind = 'room') EXECUTE FUNCTION project_grants();
 
 CREATE TABLE player_records (
     kind text NOT NULL,
@@ -73,8 +103,13 @@ CREATE TABLE player_history (
     FOREIGN KEY (kind, id) REFERENCES player_records(kind, id)
 );
 CREATE INDEX history_match ON player_history (kind, player_id, engine_id, match_id, occurred_at, sequence_no);
+CREATE INDEX history_postings ON player_history (player_id, sequence_no, occurred_at)
+    WHERE kind = 'journal';
 CREATE INDEX active_reserves ON player_records (engine_id, match_id, participation_id)
     WHERE kind = 'reserve' AND state = 'active';
+CREATE INDEX active_player_reserves ON player_records (player_id) WHERE kind = 'reserve' AND state = 'active';
+CREATE INDEX unfinished_games ON player_history (player_id, occurred_at, sequence_no)
+    WHERE kind = 'game' AND event_type = 'started';
 CREATE INDEX pending_transfers ON player_records
     ((greatest((document::json->>'due_at')::bigint, (document::json->>'lease_until')::bigint)), id COLLATE "C")
     WHERE kind = 'outbox' AND (document::json->>'complete')::boolean = false;
@@ -126,9 +161,11 @@ CREATE INDEX pending_settlements ON settlement_jobs (match_id) WHERE NOT complet
 CREATE TABLE demo_engines (
     id text PRIMARY KEY,
     engine_id text NOT NULL,
+    active_player text,
     revision bigint NOT NULL CHECK (revision >= 0),
     document text NOT NULL
 );
+CREATE INDEX active_demo_rounds ON demo_engines (active_player) WHERE active_player IS NOT NULL;
 CREATE TABLE provider_remote (
     operation_id text PRIMARY KEY,
     request text NOT NULL,

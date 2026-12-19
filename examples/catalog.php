@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace P5ych0\GameLobby\Examples;
 
 use P5ych0\GameLobby\Access\AccessContext;
+use P5ych0\GameLobby\Catalog\ItemFilter;
 use P5ych0\GameLobby\Catalog\PlacementView;
 use P5ych0\GameLobby\Tests\Support\LobbyScenario;
+use RuntimeException;
 
 require dirname(__DIR__).'/vendor/autoload.php';
 
@@ -31,3 +33,9 @@ $first = $scenario->app->views->search($viewer, limit: 2);
 $next = $scenario->app->views->search($viewer, after: $first[1]->id, limit: 2);
 echo json_encode(array_map(static fn (PlacementView $view): array => $view->toArray(),
     [...$first, ...$next]), JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT).PHP_EOL;
+
+// A free-seat search can omit the engine ID. Other filters still apply.
+$seated = $scenario->app->views->search($viewer, new ItemFilter(available: true, freeSeats: 1));
+if (array_map(static fn (PlacementView $view): string => $view->id->value, $seated) !== ['table-one', 'table-two']) {
+    throw new RuntimeException('Unexpected available tables.');
+}

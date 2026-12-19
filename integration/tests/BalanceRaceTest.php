@@ -6,7 +6,12 @@ namespace P5ych0\GameIntegration\Tests;
 
 use P5ych0\GameIntegration\Tests\Support\RaceRunner;
 use P5ych0\GameIntegration\Tests\Support\RaceTestCase;
+use P5ych0\GamePlayer\Funds\Amount;
+use P5ych0\GamePlayer\Funds\AssetId;
 use P5ych0\GamePlayer\Funds\LedgerAudit;
+use P5ych0\GamePlayer\History\HistoryQuery;
+use P5ych0\GamePlayer\Identity\OperationId;
+use P5ych0\GamePlayer\Transfer\TransferRequest;
 
 final class BalanceRaceTest extends RaceTestCase
 {
@@ -38,5 +43,36 @@ final class BalanceRaceTest extends RaceTestCase
             [[600, 1200, 0], [800, 0, 1000]]);
         self::assertSame(1800, $balance->total()->units);
         (new LedgerAudit($this->app->players->store))->verify();
+    }
+
+    public function testConcurrentTopUpAndDelayedSettlementFollowTheSameOwnerCursorOnce(): void
+    {
+        $this->table();
+        $match = $this->finish();
+        $s = $this->scenario;
+        $owner = $s->first;
+        $players = $this->app->players;
+        $before = $players->balances->page($owner, $owner->player, new HistoryQuery(limit: 1));
+        self::assertNotNull($before->next);
+        $deposit = new TransferRequest(new OperationId('extra'), $owner->player,
+            new Amount(new AssetId('CHIP'), 200), $players->provider->id());
+        $players->funds->topUp($deposit, $players->provider);
+        $credit = ['kind' => 'confirm-top-up', 'request' => $deposit->toArray(), 'status' => 'succeeded', 'reference' => 'extra'];
+        $payout = ['kind' => 'settle', 'matchId' => $match];
+        $race = new RaceRunner();
+        $this->successes($race->run($payout, $credit), 2);
+        $query = new HistoryQuery(after: $before->next);
+        $page = $players->balances->page($owner, $owner->player, $query);
+        self::assertNull($page->next);
+        self::assertSame('reserve', $page->items[0]['type']);
+        self::assertEqualsCanonicalizing(['reserve', 'top-up-succeeded', 'settlement'], array_column($page->items, 'type'));
+        self::assertSame([$this->app->clock->now()], array_unique(array_column($page->items, 'timestamp')));
+        self::assertGreaterThan($page->items[0]['sequence'], $page->items[1]['sequence']);
+        self::assertGreaterThan($page->items[1]['sequence'], $page->items[2]['sequence']);
+        self::assertSame(3190, $s->balance($owner)->available->units);
+        self::assertSame($s->balance($owner)->toArray(), $page->items[2]['balance']);
+        $this->successes($race->run($credit, $payout), 2);
+        self::assertSame($page->toArray(), $players->balances->page($owner, $owner->player, $query)->toArray());
+        (new LedgerAudit($players->store))->verify();
     }
 }

@@ -21,6 +21,30 @@ final readonly class EngineAccess
     {
     }
 
+    /** Narrow to a single provider only when its capabilities make it the sole candidate. */
+    public function candidates(ItemFilter $filter): ?ItemFilter
+    {
+        if ($filter->freeSeats === null && $filter->entryAmount === null) {
+            return $filter;
+        }
+        $eligible = [];
+        foreach ($this->engines->descriptors() as $engine) {
+            if (($filter->engine === null || $filter->engine === $engine->id)
+                && ($filter->profile === null || isset($engine->profiles[$filter->profile]))
+                && ($filter->freeSeats === null || $engine->capabilities->seats)
+                && ($filter->entryAmount === null || $engine->capabilities->entryAmount)) {
+                $eligible[] = $engine->id;
+            }
+        }
+
+        return match (count($eligible)) {
+            0 => null,
+            1 => new ItemFilter($filter->room, $eligible[0], $filter->profile, $filter->available,
+                $filter->freeSeats, $filter->entryAmount, $filter->entryUnit),
+            default => $filter,
+        };
+    }
+
     public function provider(string $id): EngineProvider
     {
         $provider = $this->engines->get($id);

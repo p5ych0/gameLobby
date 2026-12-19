@@ -35,7 +35,7 @@ final readonly class CardInstance implements EngineInstance, SessionAccess
     {
         $table = $this->runtime->store->find($this->id->value);
         $seat = $table->seat($viewer->playerId);
-        if ($seat !== null && (!$viewer->profileActive || $seat->controllerId !== $viewer->controllerId)) {
+        if (!$viewer->profileActive || ($seat !== null && $seat->controllerId !== $viewer->controllerId)) {
             return $this->runtime->views->from($this->runtime->view($table, TableActor::system()));
         }
 
@@ -75,6 +75,9 @@ final readonly class CardInstance implements EngineInstance, SessionAccess
 
     private function actions(Table $table, AccessContext $actor): ActionList
     {
+        if (!$actor->profileActive) {
+            return new ActionList();
+        }
         $seat = $table->seat($actor->playerId);
         if ($seat !== null && $seat->controllerId !== $actor->controllerId) {
             return new ActionList(new EngineAction('reconnect', 'Take control on this authenticated device', ActionPurpose::Play));
@@ -97,6 +100,9 @@ final readonly class CardInstance implements EngineInstance, SessionAccess
         }
         $operation = TableOperation::from($command->action);
         $this->runtime->locks->acquire($before, $command->actor->playerId, $operation);
+        if (!$this->runtime->actors->active($command->actor->requirePlayer())) {
+            throw new DomainException('Only an active profile may control a table.');
+        }
         $arguments = $command->arguments;
         if ($command->action === 'act' || $command->action === 'ready-next') {
             $arguments['session_id'] = $command->sessionId;

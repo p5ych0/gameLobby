@@ -11,21 +11,13 @@ use P5ych0\GameLobby\Engine\ActionPurpose;
 use P5ych0\GameLobby\Engine\AuthorizedCommand;
 use P5ych0\GameLobby\Engine\CommandResult;
 use P5ych0\GameLobby\Engine\EngineAction;
-use P5ych0\GameLobby\Engine\ItemView;
 
 final readonly class SlotInstance extends DemoInstance
 {
-    public function summary(AccessContext $viewer): ItemView
-    {
-        $state = $this->store->read($this->id->value);
+    public const string ENGINE = 'slot';
 
-        return new ItemView($this->id, $state['revision'], $state['busy'], !$state['closed'] && !$state['busy'],
-            data: $this->publicData($state, $viewer));
-    }
-
-    public function availableActions(AccessContext $actor): ActionList
+    protected function actions(array $state, AccessContext $actor): ActionList
     {
-        $state = $this->store->read($this->id->value);
         if ($state['closed'] || $actor->playerId === null) {
             return new ActionList();
         }
@@ -40,7 +32,7 @@ final readonly class SlotInstance extends DemoInstance
     public function execute(AuthorizedCommand $command): CommandResult
     {
         $state = $this->checked($command);
-        $this->availableActions($command->actor)->get($command->action);
+        $this->actions($state, $command->actor)->get($command->action);
         if ($command->action === 'spin') {
             $limits = $state['spec']['spec']['fields']['baseBetChips'];
             $stake = $command->arguments['stake'] ?? null;

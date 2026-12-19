@@ -8,6 +8,7 @@ use P5ych0\CardGames\Table\TableActor;
 use P5ych0\GameLobby\Access\AccessContext;
 use P5ych0\GamePlayer\Identity\PlayerId;
 use P5ych0\GamePlayer\Profile\ProfileRepository;
+use P5ych0\GamePlayer\Profile\ProfileStatus;
 
 final readonly class CardActor
 {
@@ -28,5 +29,10 @@ final readonly class CardActor
     public function owner(string $owner, string $controller = 'catalogue-system'): TableActor
     {
         return $this->from(AccessContext::verified($owner, $controller, true));
+    }
+
+    public function active(string $player): bool
+    {
+        return $this->profiles->get(new PlayerId($player))->status === ProfileStatus::Active;
     }
 }

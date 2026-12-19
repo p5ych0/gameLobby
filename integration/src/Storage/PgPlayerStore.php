@@ -91,6 +91,13 @@ final readonly class PgPlayerStore implements PlayerStore
         return $this->history->page($kind, $player, $query);
     }
 
+    public function hasActiveParticipation(PlayerId $player): bool
+    {
+        return $this->sql->one("SELECT 1 FROM player_records WHERE kind = 'reserve' AND state = 'active' AND player_id = ?
+            UNION ALL SELECT 1 FROM player_history WHERE kind = 'game' AND event_type = 'started' AND player_id = ?
+            UNION ALL SELECT 1 FROM demo_engines WHERE active_player = ? LIMIT 1", array_fill(0, 3, $player->value)) !== null;
+    }
+
     public function activeReserves(string $engineId, string $matchId, ?ParticipationId $participation): array
     {
         if (str_contains($engineId, "\0") || str_contains($matchId, "\0")) {

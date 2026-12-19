@@ -14,6 +14,7 @@ use P5ych0\GameLobby\Catalog\RoomView;
 use P5ych0\GameLobby\Identity\ItemId;
 use P5ych0\GameLobby\Identity\RoomId;
 use P5ych0\GameLobby\Policy\RoomPolicy;
+use P5ych0\GamePlayer\Profile\ProfileStatus;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 final class DemoContinuationTest extends IntegrationTestCase
@@ -36,6 +37,31 @@ final class DemoContinuationTest extends IntegrationTestCase
     {
         yield 'slot' => ['slot', 'classic', 'spin', ['stake' => 2], 'collect'];
         yield 'roulette' => ['roulette', 'european', 'bet', ['stake' => 20, 'pocket' => 8], 'resolve'];
+    }
+
+    #[DataProvider('endings')]
+    public function testBlockedRoundIsPrivateAndRecoverableBeforeClosure(string $engine, string $profile,
+        string $start, array $arguments, string $finish): void
+    {
+        $this->table();
+        $s = $this->scenario;
+        $s->add('demo', $engine, $profile, []);
+        $s->act('demo', $s->second, $start, $arguments);
+        $id = new ItemId('demo');
+        $profiles = $this->app->players->profiles;
+        $profiles->changeStatus($s->second->player, ProfileStatus::Blocked);
+        $guest = $this->app->players->access->current($s->second);
+        $blocked = $this->app->lobby->views->item($id, $guest)->engine;
+        self::assertTrue($blocked->busy);
+        self::assertNull($blocked->data['ownParticipation']);
+        self::assertNull($blocked->data['session_id']);
+        self::assertSame([], $this->app->lobby->commands->actions($id, $guest)->actions);
+        $this->reject(fn (): array => $s->act('demo', $s->second, $finish), DomainException::class);
+        $this->reject(fn (): mixed => $profiles->changeStatus($s->second->player, ProfileStatus::Closed), DomainException::class);
+        $profiles->changeStatus($s->second->player, ProfileStatus::Active);
+        self::assertSame(1, $s->act('demo', $s->second, $finish)['engine']['data']['rounds']);
+        $profiles->changeStatus($s->second->player, ProfileStatus::Closed);
+        $this->reject(fn (): array => $s->act('demo', $s->second, $start, $arguments), DomainException::class);
     }
 
     #[DataProvider('endings')]

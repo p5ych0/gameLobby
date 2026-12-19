@@ -33,8 +33,10 @@ bash scripts/check.sh catalog
 ```
 
 The `benchmark` mode measures personal balance history. The `catalog` mode
-measures a guest with access to one room in a thousand and an owner with
-access to all rooms. See [results and query plans](docs/TABLE-READS.md).
+measures mixed card, slot and roulette pages, free seats without an engine
+filter, individual engines, sparse guest access, stale invitations and
+owner access at 1,000 and 100,000 placements. Each output JSON line includes
+101 samples per case and separate query plans. See [results and query plans](docs/TABLE-READS.md).
 
 Each command creates a uniquely named Compose project with temporary PostgreSQL
 storage and no published database port. It applies `schema.sql` only after proving
@@ -109,8 +111,8 @@ redacted summary and explicitly reconnect before seeing its hand.
 
 Locks follow room, item, table, session, sorted account keys and reservation scopes.
 Only funding operations lock accounts; an ordinary game move locks the relevant
-profile and game state. Multi-table room changes prelock their complete account write
-set in sorted order. Database constraints also enforce physical seat/player identity,
+profile and game state. Multi-table room changes prelock accounts and then
+profiles in sorted order. Database constraints also enforce physical seat/player identity,
 open reservation identities, command receipts and final match results.
 
 Private sessions are compact JSON stored as exact `text` bytes with separate indexed
@@ -149,6 +151,10 @@ new fixed roster only after its current match is fully settled.
 Before starting a card match, the gateway checks every occupied seat against the
 current room invitations and host permissions while holding the room, item and
 participant locks. Revoked or expired guest access rejects the entire start.
+The owner also loses the `start` action in the table view, item view and action
+list as soon as a seat loses access. For a changed individual buy-in interval,
+an out-of-range choice permits leaving and rejoining with a valid contribution.
+The player cannot confirm the old contribution.
 
 ### Public reads and house funding
 
@@ -160,10 +166,10 @@ item endpoint for private views. Discovery returns a shorter public card summary
 
 ### Participation and settlement boundaries
 
-Schedule `TableMaintenance::expire` for occupied waiting tables even when no
-hold or disconnect timer is due. It also rechecks private room access after
-an invitation expires, a grant is revoked or visibility changes. See the
-[waiting roster example](docs/WAITING.md).
+Schedule `TableMaintenance::expire` for occupied waiting, running and paused
+tables, including public tables without a timer. It detects profile blocks
+and rechecks waiting access after an invitation expires, a grant is revoked
+or visibility changes. See [profile and seat recovery](docs/WAITING.md).
 
 After start, an expired guest or an existing participant in a newly private room
 can use the item ID to read their current match. Include its exact `sessionId` for

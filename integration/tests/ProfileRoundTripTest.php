@@ -41,10 +41,12 @@ final class ProfileRoundTripTest extends IntegrationTestCase
         $s->add('round-trip', 'cards', $profile, $fields, 'profiles');
         $s->open('profiles');
         $players = $this->seat($count);
+        $this->assertOffered($s->first, 'start');
         $start = $s->act('round-trip', $s->first, 'start')['engine']['data'];
         self::assertSame(0, $start['session_revision']);
         self::assertSame($profile === 'durak-transfer', array_key_exists('transfer-first', $start['config']['options']));
         $actor = $this->actingPlayer($players, $action);
+        $this->assertOffered($actor, 'act');
         $result = $s->act('round-trip', $actor, 'act', ['action' => $action, 'arguments' => $arguments]);
         self::assertSame(1, $result['engine']['data']['session_revision']);
         $restored = new Application($this->app->unit->connection(), $this->app->clock);
@@ -62,13 +64,33 @@ final class ProfileRoundTripTest extends IntegrationTestCase
             $actors[] = $third;
         }
         foreach ($actors as $index => $actor) {
+            $this->assertOffered($actor, 'join');
             $s->act('round-trip', $actor, 'join', ['seat' => $index + 1]);
         }
         foreach ($actors as $actor) {
+            $this->assertOffered($actor, 'ready');
             $s->act('round-trip', $actor, 'ready');
+            $this->assertOffered($actor, 'unready');
         }
 
         return $actors;
+    }
+
+    private function assertOffered(PlayerContext $player, string $action): void
+    {
+        $id = new ItemId('round-trip');
+        $actor = $this->app->players->access->current($player);
+        $runtime = $this->app->cards->runtime;
+        $item = $this->app->lobby->views->item($id, $actor)->engine;
+        $view = $runtime->tables->view($item->id->value, $runtime->actors->from($actor));
+        self::assertArrayHasKey($action, $this->app->lobby->commands->actions($id, $actor)->actions);
+        if ($action === 'act') {
+            self::assertNotEmpty($view->game->actions);
+            self::assertSame($view->toArray()['game']['actions'], $item->data['game']['actions']);
+        } else {
+            self::assertContains($action, $view->actions);
+            self::assertContains($action, $item->data['actions']);
+        }
     }
 
     private function actingPlayer(array $players, string $action): PlayerContext

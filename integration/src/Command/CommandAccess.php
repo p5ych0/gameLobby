@@ -23,8 +23,8 @@ final readonly class CommandAccess
 
     public function require(CommandEnvelope $command, AccessContext $actor, bool $replay = false): void
     {
-        if ($replay && !$actor->profileActive) {
-            throw new DomainException('An inactive profile cannot replay a private receipt.');
+        if (!$actor->profileActive) {
+            throw new DomainException('An inactive profile cannot issue or replay commands.');
         }
         $item = $command->kind->itemTarget() ? $this->catalogue->item(new ItemId($command->target)) : null;
         $roomId = $item?->roomId ?? new RoomId($command->target);

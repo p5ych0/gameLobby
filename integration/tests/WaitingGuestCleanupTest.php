@@ -74,8 +74,12 @@ final class WaitingGuestCleanupTest extends IntegrationTestCase
         $s = $this->scenario;
         $id = new ItemId('preferans');
         $maintenance = new TableMaintenance($this->app->cards->runtime, new CatalogRepository(new PgCatalogStore($this->app->unit)));
-        $maintenance->expire($id);
         $owner = $this->app->players->access->current($s->first);
+        $actor = $this->app->cards->runtime->actors->from($owner);
+        self::assertNotContains('start', $this->app->cards->runtime->tables->view('table-preferans', $actor)->actions);
+        self::assertNotContains('start', $this->app->lobby->views->item($id, $owner)->engine->data['actions']);
+        self::assertArrayNotHasKey('start', $this->app->lobby->commands->actions($id, $owner)->actions);
+        $maintenance->expire($id);
         $view = $this->app->lobby->views->item($id, $owner)->engine;
         self::assertSame([1 => '1001', 3 => '1003'], array_column($view->data['seats'], 'player_id', 'number'));
         self::assertSame(1, $view->freeSeats);

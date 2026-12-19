@@ -35,8 +35,8 @@ final readonly class CardLocks
         }
         sort($keys, SORT_STRING);
         $this->players->lock(RecordKind::Account, $keys);
-        if (in_array($operation, [TableOperation::Join, TableOperation::Ready, TableOperation::Start, TableOperation::Act], true)
-            || ($operation === TableOperation::Expire && $table->match() === null)) {
+        if ($actorId !== null || $operation === TableOperation::Expire
+            || ($operation === TableOperation::Close && $table->match() === null)) {
             $this->players->lock(RecordKind::Profile, array_values(array_unique($ids)));
         }
     }

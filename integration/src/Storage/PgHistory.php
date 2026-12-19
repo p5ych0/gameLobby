@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace P5ych0\GameIntegration\Storage;
 
 use DomainException;
+use P5ych0\GamePlayer\History\HistoryCursor;
 use P5ych0\GamePlayer\History\HistoryPage;
 use P5ych0\GamePlayer\History\HistoryPager;
 use P5ych0\GamePlayer\History\HistoryProjection;
@@ -68,14 +69,14 @@ final readonly class PgHistory
                 $parameters[] = $this->filterKey($value);
             }
         }
+        $order = $kind === RecordKind::Journal ? 'sequence_no, occurred_at' : 'occurred_at, sequence_no';
         if ($query->after !== null) {
-            $statement .= ' AND (occurred_at, sequence_no) > (?, ?)';
-            $parameters[] = $query->after->timestamp;
-            $parameters[] = $query->after->sequence;
+            $statement .= ' AND ('.$order.') > (?, ?)';
+            array_push($parameters, ...HistoryCursor::sortKey($kind, $query->after->timestamp, $query->after->sequence));
         }
         $parameters[] = $query->limit + 1;
 
-        return [$statement.' ORDER BY occurred_at, sequence_no LIMIT ?', $parameters];
+        return [$statement.' ORDER BY '.$order.' LIMIT ?', $parameters];
     }
 
     /** Journal correlations are free-form. Bind only strings and keep NUL and oversized values safe for PostgreSQL text indexes. */

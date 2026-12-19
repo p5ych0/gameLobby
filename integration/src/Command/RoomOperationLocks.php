@@ -47,17 +47,20 @@ final readonly class RoomOperationLocks
     private function accounts(array $ids): void
     {
         $keys = [];
+        $profiles = [];
         foreach ($ids as $id) {
             $table = $this->cards->store->find($id);
             if ($table->match() !== null) {
                 continue;
             }
             foreach ($table->seats() as $seat) {
+                $profiles[] = $seat->playerId;
                 if ($seat->reservation !== null) {
                     $keys[] = (new AccountKey(new PlayerId($seat->playerId), new AssetId('CHIP')))->value;
                 }
             }
         }
         $this->players->lock(PlayerKind::Account, array_values(array_unique($keys)));
+        $this->players->lock(PlayerKind::Profile, array_values(array_unique($profiles)));
     }
 }

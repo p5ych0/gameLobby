@@ -33,7 +33,7 @@ final readonly class CardFunding implements ReservationPort
 {
     private Reservations $reserves;
 
-    public function __construct(private PgPlayerStore $store, Clock $clock)
+    public function __construct(private PgPlayerStore $store, private Clock $clock)
     {
         $this->reserves = new Reservations($store, $clock);
     }
@@ -68,7 +68,7 @@ final readonly class CardFunding implements ReservationPort
 
     public function settle(SettlementPlan $plan): void
     {
-        (new Settlements($this->store))->settle($this->result($plan));
+        (new Settlements($this->store, clock: $this->clock))->settle($this->result($plan));
     }
 
     public function result(SettlementPlan $plan): MatchSettlement

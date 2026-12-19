@@ -124,7 +124,13 @@ discoverable. Internal quota and lifecycle reads remain unfiltered.
 
 `CatalogStore` supplies ordered candidate reads, bulk room lookup and grouped
 counts. An engine can implement `PublicListings` for batched public summaries.
-The fallback uses a spectator view. Use `item` with the verified actor for
+The fallback uses a spectator view. A free-seat filter (even zero) requires
+the provider's `seats` capability. An entry filter requires `entryAmount`.
+When one registered engine can match, discovery narrows the candidate
+query to its ID. When several qualify the typed filter still checks every
+result. Unknown or incompatible filters return an empty page.
+
+Use `item` with the verified actor for
 private gameplay. The [PostgreSQL implementation](integration/docs/TABLE-READS.md)
 demonstrates this split and includes measurements.
 

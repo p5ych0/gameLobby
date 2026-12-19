@@ -1,4 +1,4 @@
-# Card table reads and funding
+# Public listings and card table funding
 
 ## Catalogue contract
 
@@ -6,32 +6,115 @@ Use `CatalogViews::search` for discovery. For the eight card profiles, a list
 entry exposes the current public specification, availability, revision, entry
 range, free seats, status and occupied count. Fetch a single item through
 `CatalogViews::item` for an authorized game view. A list never contains the
-table checkpoint, controller, roster, session ID, actions, history or private
-hand. The compact projection is updated in the same SQL statement as the table
-revision. A failed session, seat or balance write rolls both back.
+table checkpoint, controller, roster, session ID value, actions, history or
+private hand. The compact projection is updated in the same SQL statement as
+the table revision. A failed session, seat or balance write rolls both back.
 
-`PgCatalogStore` filters by room, engine, profile and the exclusive public ID
-cursor before applying the limit. For card tables it also filters by room and
-item availability, free seats, entry unit and the inclusive buy-in range. A
-scalar subquery probes the unique table key as the ordered scan advances.
-The public listing and generated room invitation array use JSONB. Private
-table state and checkpoints keep their original codecs. The baseline schema
-derives visibility, ownership and invitations from each room document, so
-updates and rollbacks cannot leave stale access rows. Separate partial indexes
-support public and owned rooms. A GIN index narrows invitations by recipient.
-An exact check requires the same invitation to be unrevoked and to expire
-strictly after the supplied clock time. Management claims use exact string IDs.
-These conditions apply before the room or item limit, including cursor pages.
+Slot and roulette providers implement `PublicListings`. Each provider fetches
+its page in one query, decodes each matching document once within PostgreSQL
+and returns spectator fields only. A missing ID, foreign engine or inconsistent
+revision fails the read. A live round exposes participant counts. The viewer's
+own participation and session ID are always null on a list.
+Individual demo instances, like card instances, restore as handles. The
+first operation reads the instance and validates its provider and revision
+in one query. Later operations read fresh state. A normal public detail read
+needs one placement, one room and one validated engine instance.
 
-The core still checks visibility and the final typed filter. It fetches rooms
-and public card listings in batches. Room lists use one grouped count per page.
-Providers with different entry domains retain their own filter semantics.
-Concurrent access changes and third-party filters can require further batches.
-Catalogue discovery can span multiple statements and pages. A result is an
-observation at read time, with no guarantee a seat remains open. Commands
-recheck authority and compare revisions under locks before moving any funds.
+The catalogue consults engine descriptors for seat and entry filters. When
+only one engine qualifies, the query can use its ordered index even without
+an explicit engine parameter. A zero seat minimum still requires seat support.
+`PgCatalogStore` applies the engine, room, profile and exclusive ID cursor
+before the limit. For card tables it can check availability, free seats and
+inclusive entry terms using a scalar lookup on the unique table key.
+Column statistics capture the dependence between kind, status, engine
+and profile. This helps PostgreSQL estimate the number of matching items.
 
-## Sparse private catalogue on 19 December 2026
+Partial indexes support public rooms and owners. For private room grants
+a trigger maintains the maximum unrevoked expiration per room and recipient
+in `room_grants` in the room write transaction. A later revoked invitation
+cannot extend an earlier valid one. The `current_grants` index selects the
+recipient and deadlines strictly beyond the supplied clock time. This excludes
+expired invitations without a background sweep or a timestamp-dependent
+partial index. Managed room claims must be exact string IDs.
+
+The core rechecks current visibility and applies the original typed filter.
+Concurrent changes and additional provider constraints can require further
+batches. Discovery spans multiple statements. Commands recheck authority
+and revisions under locks before moving funds.
+
+## Mixed and private catalogue measurements on 19 December 2026
+
+Run `bash scripts/check.sh catalog` from `gameLobby/integration` in the suite
+workspace. For the baseline use GameLobby `fb728c3`, CardGames `27a77c8`,
+GamePlayer `3e98a7d`, CardDeck `81a9298` and copy only this revision's
+`integration/scripts/catalog.php` into that separate workspace. Both
+executions use the checkout's own schema, default PHP 8.5.11 image without
+PCOV and isolated PostgreSQL 17. Parse the two JSON lines starting with
+`{"size":` for individual samples, ordered IDs, page hashes and query plans.
+
+- Public data repeats one Holdem table, one slot and one European roulette
+  placement per room, ending with one table. A spectator reads the first 20
+  matching placements. `mixed` selects every engine, `seats` requests at
+  least one free seat with no engine ID, and each named engine has its own run.
+- Private data uses one Holdem table per room. `guest_1` and `guest_20`
+  have access to every thousandth room and request one or twenty items.
+  `stale_20` has the same access plus an invitation in each remaining room
+  that has expired at the test clock or has been revoked. Other recipients
+  can have current grants in the same rooms. The owner sees all rooms.
+  At 1,000 rooms each guest receives one item, even with a limit of 20.
+- After ANALYZE, each case uses one warm-up and 101 measured calls, checking
+  expected IDs and stable serialized output each time. All 18 before and after
+  page hashes matched. The median uses ordered sample 51 and nearest-rank
+  p95 uses sample 96. Query count, rows delivered by PDO and additional peak PHP
+  heap above the pre-call level are medians. Times include PHP and SQL through
+  `CatalogViews::search`. Setup, HTTP, authentication, serialization for
+  verification and query plans are outside the timer.
+
+| Items | Case | Queries before → after | Rows to PHP | Peak bytes | Median ms | p95 ms |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 1000 | mixed | 42 → 5 | 73 → 47 | 221848 → 221848 | 7.381 → 3.556 | 9.459 → 4.450 |
+| 1000 | seats | 129 → 3 | 222 → 60 | 370784 → 547424 | 26.701 → 4.857 | 30.560 → 7.191 |
+| 1000 | cards | 3 → 3 | 60 → 60 | 547136 → 547136 | 2.263 → 3.199 | 2.941 → 4.983 |
+| 1000 | slot | 62 → 3 | 100 → 60 | 532096 → 532096 | 10.070 → 2.517 | 12.029 → 3.760 |
+| 1000 | roulette | 62 → 3 | 100 → 60 | 533056 → 533056 | 9.835 → 2.800 | 12.625 → 4.260 |
+| 1000 | guest_1 | 3 → 3 | 3 → 3 | 32192 → 31888 | 1.340 → 1.221 | 1.599 → 2.028 |
+| 1000 | guest_20 | 3 → 3 | 3 → 3 | 32192 → 31888 | 1.288 → 1.024 | 1.552 → 1.538 |
+| 1000 | stale_20 | 3 → 3 | 3 → 3 | 32192 → 31888 | 5.988 → 0.972 | 7.732 → 1.294 |
+| 1000 | owner_20 | 3 → 3 | 60 → 60 | 586664 → 586360 | 2.268 → 1.814 | 2.815 → 2.586 |
+| 100000 | mixed | 42 → 5 | 73 → 47 | 221848 → 221848 | 6.087 → 2.632 | 7.847 → 3.625 |
+| 100000 | seats | 129 → 3 | 222 → 60 | 370784 → 547424 | 18.895 → 2.787 | 24.517 → 3.742 |
+| 100000 | cards | 3 → 3 | 60 → 60 | 547136 → 547136 | 1.985 → 2.161 | 2.795 → 2.714 |
+| 100000 | slot | 62 → 3 | 100 → 60 | 532096 → 532096 | 8.203 → 2.367 | 10.442 → 3.078 |
+| 100000 | roulette | 62 → 3 | 100 → 60 | 533056 → 533056 | 8.537 → 2.307 | 10.224 → 3.232 |
+| 100000 | guest_1 | 3 → 3 | 3 → 3 | 32192 → 31888 | 2.503 → 1.755 | 3.526 → 2.691 |
+| 100000 | guest_20 | 3 → 3 | 60 → 60 | 586664 → 586360 | 4.250 → 3.545 | 5.869 → 5.480 |
+| 100000 | stale_20 | 3 → 3 | 60 → 60 | 586664 → 586360 | 105.114 → 2.994 | 121.987 → 7.515 |
+| 100000 | owner_20 | 3 → 3 | 60 → 60 | 586664 → 586360 | 2.269 → 2.881 | 2.974 → 3.925 |
+
+For every distinct SQL text in the final call, the script repeats its first
+parameter set under `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`. At 100,000
+items the stale-invitation candidate plan originally visited 20,000 items
+and checked the corresponding invitation arrays before finding 20 results.
+The new plan found 100 eligible room grants with `current_grants`, probed
+`room_items` 100 times and selected the first 20. Shared buffer hits for this
+query fell from 81,898 to 809. The seat search used `engine_items` and
+20 table probes. The owner plan stopped after 20 profile index entries
+without executing the grant subplan at either size.
+
+The seat search uses 176,640 more peak PHP bytes because one full page
+now hydrates 20 distinct rooms together. Previously each partial batch
+held only seven or eight rooms. Card-only medians increased at both sizes
+and the owner's large-page median rose by 0.612 ms with unchanged row and
+query counts. These local serial samples include host contention. They
+do not measure write cost, sustained concurrency or production latency.
+Updating a room refreshes its grants. The grant subquery may materialize
+many IDs for users with very many simultaneous valid invitations.
+That distribution deserves its own workload before a broad deployment.
+
+## Earlier sparse private catalogue on 19 December 2026
+
+To reproduce the earlier three-sample workload below use the script
+from GameLobby `fb728c3`, before the mixed catalogue changes.
 
 From the integration root run `bash scripts/check.sh catalog`. Each size
 uses one private room and one waiting Holdem placement per record. Each

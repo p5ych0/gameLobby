@@ -11,8 +11,10 @@ and write work for bounded reads. Only the empty test database uses this schema.
 
 `BalanceHistory` and `GameHistory` verify ownership before querying. PostgreSQL
 filters kind, owner, inclusive time bounds, requested metadata and the exclusive
-timestamp/sequence cursor. The first extra row signals that another page exists.
-The primary key supports ordered owner reads. `history_match` additionally
+cursor. Game pages compare (start time, sequence). Balance pages compare
+(sequence, posting time). Always pass back both cursor fields unchanged.
+The first extra row signals that another page exists. The primary key supports
+game reads, `history_postings` supports the journal order and `history_match`
 supports engine/match filters. Selective combinations without a matching index
 can require examining more candidate rows than the returned page.
 
@@ -64,3 +66,42 @@ the same pages, cursors and buffer counts. The warm medians were 9.495 ms
 and 0.669 ms for 1,000 entries, then 1,385.638 ms and 1.233 ms for 100,000.
 The shared host varied in load between runs. Both runs returned exactly
 21 documents for each indexed request.
+
+## Deferred settlement and owner publication order
+
+`CardFunding` passes the worker clock to GamePlayer. An immutable result
+completed at time T can post at T+3 after a withdrawal at T+1 and its
+confirmation at T+2. The statement follows journal sequence even if a worker's
+clock trails another worker. The game record keeps T. Savepoints roll back
+the accounting projection, game completion, postings and job completion
+together. Retrying a committed payout preserves its original posting time.
+
+`DeferredPostingHistoryTest` compares the last statement balance to the
+account after rollback, delayed payment and replay. `BalanceRaceTest` races
+a deposit against a settlement at the same timestamp. `OwnerPostingOrderTest`
+uses a second PostgreSQL backend to verify that a withdrawal waits for an
+earlier posting to the same owner in a different asset. PostgreSQL sequences
+alone can allocate values before another backend commits. Holding the owner's
+profile lock through commit keeps a later sequence from becoming visible first.
+
+### Indexed page comparison on 19 December 2026
+
+The baseline used GameLobby `fb728c3`, GamePlayer `3e98a7d`, CardGames
+`27a77c8` and CardDeck `81a9298`, with the same peak-memory and page-hash
+instrumentation as the updated benchmark. Both indexed reads used one SELECT,
+returned 21 documents including lookahead, and allocated 118,184 additional
+peak PHP bytes in the last pair. The full page and cursor hashes matched for
+both sizes. The fixtures have monotonically increasing times with ties.
+Separate tests exercise reversals of clock order.
+
+| Rows | Old time-first index, ms | New sequence-first index, ms | Shared buffer hits before / after |
+| ---: | ---: | ---: | ---: |
+| 1,000 | 0.582 | 0.529 | 16 / 16 |
+| 100,000 | 1.083 | 0.864 | 17 / 17 |
+
+PostgreSQL used `player_history_pkey` before and the partial
+`history_postings` index afterwards. These are three-pair warm medians under
+shared host load. They verify bounded reads on this dataset. Small changes
+in wall time may reflect load. The benchmark's `before_median_ms` and
+`after_median_ms` fields compare full scan and indexed page in a single run.
+The table above compares the indexed field across the two runs.
