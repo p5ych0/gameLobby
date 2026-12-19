@@ -35,6 +35,14 @@ jobs:
           ref: main
           path: bonus-manager/packages/p5ych0/carddeck
           persist-credentials: false
+      - name: Record checked source revisions
+        shell: bash
+        run: |
+          mkdir -p gameLobby/integration/coverage
+          for source in cardgames gamePlayer gameLobby bonus-manager/packages/p5ych0/carddeck; do
+            revision=$(git -C "$source" rev-parse --verify HEAD)
+            printf '%s  %s\n' "$revision" "$source"
+          done > gameLobby/integration/coverage/revisions.txt
       - name: PostgreSQL integration
         working-directory: gameLobby/integration
         run: |

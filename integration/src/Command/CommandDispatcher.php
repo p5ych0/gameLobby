@@ -21,7 +21,6 @@ final readonly class CommandDispatcher
 
     public function execute(CommandEnvelope $command, AccessContext $actor): array
     {
-        (new CommandInput())->validate($command);
         $args = $command->arguments;
         $target = $command->kind->itemTarget() ? new ItemId($command->target) : new RoomId($command->target);
         $result = match ($command->kind) {

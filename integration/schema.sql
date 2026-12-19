@@ -10,10 +10,21 @@ CREATE TABLE catalog_records (
     engine_id text,
     instance_id text,
     document text NOT NULL,
+    status text GENERATED ALWAYS AS (document::json->>'status') STORED,
+    accepting boolean GENERATED ALWAYS AS ((document::json->>'accepting')::boolean) STORED,
+    profile_id text GENERATED ALWAYS AS (document::json #>> '{terms,spec,profile}') STORED,
     PRIMARY KEY (kind, id)
 );
 CREATE UNIQUE INDEX one_engine_placement ON catalog_records (engine_id, instance_id) WHERE kind = 'item';
-CREATE INDEX room_items ON catalog_records (room_id) WHERE kind = 'item';
+CREATE INDEX room_items ON catalog_records (room_id, id COLLATE "C") WHERE kind = 'item';
+CREATE INDEX visible_items ON catalog_records (id COLLATE "C")
+    WHERE kind = 'item' AND status <> 'removed';
+CREATE INDEX engine_items ON catalog_records (engine_id, id COLLATE "C")
+    WHERE kind = 'item' AND status <> 'removed';
+CREATE INDEX profile_items ON catalog_records (profile_id, id COLLATE "C")
+    WHERE kind = 'item' AND status <> 'removed';
+CREATE INDEX lobby_rooms ON catalog_records ((document::json->>'lobby'), id COLLATE "C") WHERE kind = 'room';
+CREATE INDEX rooms_by_id ON catalog_records (id COLLATE "C") WHERE kind = 'room';
 
 CREATE TABLE player_records (
     kind text NOT NULL,
@@ -40,12 +51,35 @@ CREATE UNIQUE INDEX one_open_reserved_seat ON player_records (engine_id, instanc
 CREATE UNIQUE INDEX one_match_result ON player_records (engine_id, match_id) WHERE kind = 'settlement';
 CREATE UNIQUE INDEX one_game_history ON player_records (engine_id, match_id, player_id) WHERE kind = 'game';
 
+CREATE TABLE player_history (
+    kind text NOT NULL,
+    id text NOT NULL,
+    player_id text NOT NULL,
+    occurred_at bigint NOT NULL,
+    sequence_no bigint NOT NULL,
+    event_type text NOT NULL,
+    engine_id text,
+    match_id text,
+    profile text,
+    asset_id text,
+    document text NOT NULL,
+    PRIMARY KEY (kind, player_id, occurred_at, sequence_no),
+    FOREIGN KEY (kind, id) REFERENCES player_records(kind, id)
+);
+CREATE INDEX history_match ON player_history (kind, player_id, engine_id, match_id, occurred_at, sequence_no);
+CREATE INDEX active_reserves ON player_records (engine_id, match_id, participation_id)
+    WHERE kind = 'reserve' AND state = 'active';
+CREATE INDEX pending_transfers ON player_records
+    ((greatest((document::json->>'due_at')::bigint, (document::json->>'lease_until')::bigint)), id COLLATE "C")
+    WHERE kind = 'outbox' AND (document::json->>'complete')::boolean = false;
+
 CREATE TABLE game_tables (
     id text PRIMARY KEY,
     revision bigint NOT NULL CHECK (revision >= 0),
     status text NOT NULL,
     match_id text,
     session_id text,
+    listing jsonb NOT NULL,
     document text NOT NULL
 );
 CREATE TABLE game_sessions (
@@ -82,6 +116,7 @@ CREATE TABLE settlement_jobs (
     plan text NOT NULL,
     complete boolean NOT NULL DEFAULT false
 );
+CREATE INDEX pending_settlements ON settlement_jobs (match_id) WHERE NOT complete;
 CREATE TABLE demo_engines (
     id text PRIMARY KEY,
     engine_id text NOT NULL,

@@ -16,6 +16,9 @@ final readonly class CardActions
     {
         $actions = [];
         foreach ($view->actions as $name) {
+            if ($name === TableOperation::Close->value) {
+                continue;
+            }
             $actions[] = new EngineAction($name, $name, $this->purpose(TableOperation::from($name)));
         }
         if ($view->game !== null && $view->game->actions !== []) {

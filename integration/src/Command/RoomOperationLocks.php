@@ -22,7 +22,7 @@ final readonly class RoomOperationLocks
     {
     }
 
-    public function acquire(RoomId $roomId): void
+    public function acquire(RoomId $roomId, bool $releasesHolds): void
     {
         $items = $this->catalogue->items($roomId);
         usort($items, static fn (RoomItem $left, RoomItem $right): int => strcmp($left->id->value, $right->id->value));
@@ -39,7 +39,9 @@ final readonly class RoomOperationLocks
         foreach ($tables as $id) {
             $this->cards->unit->lock('table', $id);
         }
-        $this->accounts($tables);
+        if ($releasesHolds) {
+            $this->accounts($tables);
+        }
     }
 
     private function accounts(array $ids): void

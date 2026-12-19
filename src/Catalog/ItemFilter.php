@@ -13,6 +13,11 @@ final readonly class ItemFilter
     public function __construct(public ?RoomId $room = null, public ?string $engine = null, public ?string $profile = null,
         public ?bool $available = null, public ?int $freeSeats = null, public ?int $entryAmount = null, public ?Unit $entryUnit = null)
     {
+        foreach ([$engine, $profile] as $id) {
+            if ($id !== null && (!mb_check_encoding($id, 'UTF-8') || str_contains($id, "\0"))) {
+                throw new InvalidArgumentException('Catalogue filters require valid UTF-8 identifiers without null bytes.');
+            }
+        }
         if (($entryAmount === null) !== ($entryUnit === null) || ($freeSeats !== null && $freeSeats < 0)) {
             throw new InvalidArgumentException('An entry amount requires its unit; free seats cannot be negative.');
         }

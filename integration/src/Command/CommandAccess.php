@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace P5ych0\GameIntegration\Command;
 
+use DomainException;
 use P5ych0\GameIntegration\Runtime\Clock;
 use P5ych0\GameLobby\Access\AccessContext;
 use P5ych0\GameLobby\Access\RoomAccess;
@@ -22,23 +23,29 @@ final readonly class CommandAccess
 
     public function require(CommandEnvelope $command, AccessContext $actor, bool $replay = false): void
     {
+        if ($replay && !$actor->profileActive) {
+            throw new DomainException('An inactive profile cannot replay a private receipt.');
+        }
         $item = $command->kind->itemTarget() ? $this->catalogue->item(new ItemId($command->target)) : null;
         $roomId = $item?->roomId ?? new RoomId($command->target);
         $this->catalogue->store->lock(RecordKind::Room, $roomId->value, $command->kind === CommandKind::Engine);
         $room = $this->catalogue->room($roomId);
         if ($command->kind !== CommandKind::Engine) {
             (new RoomAccess())->requireManager($room, $actor);
-        } else {
-            (new RoomAccess())->requireView($room, $actor, $this->clock->now());
         }
-        if (in_array($command->kind, [CommandKind::ConfigureRoom, CommandKind::CloseRoom], true)) {
-            $this->roomLocks->acquire($roomId);
+        if (in_array($command->kind, [CommandKind::ConfigureRoom, CommandKind::CloseRoom, CommandKind::Revoke], true)) {
+            $this->roomLocks->acquire($roomId, $command->kind !== CommandKind::Revoke);
         }
         if ($item !== null) {
             $this->catalogue->store->lock(RecordKind::Item, $item->id->value);
             $current = $this->catalogue->item($item->id);
             $provider = $this->engines->get($current->terms->spec->engineId);
             $action = $command->arguments['action'] ?? null;
+            $access = new RoomAccess();
+            if ($command->kind === CommandKind::Engine && !$access->visible($room, $actor, $this->clock->now())) {
+                $scope = $access->scope($room, $current, $actor, $this->clock->now(), $provider->restore($current->instanceId));
+                $scope?->requireAction($command->sessionId, $action);
+            }
             if ($provider instanceof ResponseAuthorizer) {
                 $provider->authorizeResponse($current->instanceId, $actor, $action, $replay);
             } else {

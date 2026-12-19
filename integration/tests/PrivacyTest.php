@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace P5ych0\GameIntegration\Tests;
 
 use DomainException;
+use InvalidArgumentException;
 use P5ych0\GameIntegration\Command\CommandEnvelope;
 use P5ych0\GameIntegration\Tests\Support\DatabaseDigest;
 use P5ych0\GameIntegration\Tests\Support\IntegrationTestCase;
@@ -16,6 +17,23 @@ use P5ych0\GamePlayer\Profile\ProfileStatus;
 
 final class PrivacyTest extends IntegrationTestCase
 {
+    public function testMalformedEnvelopeCannotReachTheEngineOrRecordAReceipt(): void
+    {
+        $this->table();
+        $actor = $this->scenario->first;
+        $command = $this->scenario->envelope('holdem-one', $actor, 'join', ['seat' => 2]);
+        $digest = new DatabaseDigest($this->app->unit->connection());
+        $before = $digest->all();
+        foreach (['action' => [], 'instanceId' => false, 'arguments' => 'join'] as $key => $value) {
+            $invalid = new CommandEnvelope($command->id, $command->target, $command->kind, itemRevision: $command->itemRevision,
+                engineRevision: $command->engineRevision, arguments: [$key => $value] + $command->arguments);
+            $this->reject(fn (): array => $this->app->commands->execute($actor, $invalid), InvalidArgumentException::class);
+            self::assertSame($before, $digest->all());
+        }
+        $joined = $this->app->commands->execute($actor, $command);
+        self::assertCount(1, $joined['engine']['data']['seats']);
+    }
+
     public function testThreeViewsDoNotExposeOtherHandsOrMutateStateAndRandomness(): void
     {
         $this->table();
@@ -82,5 +100,20 @@ final class PrivacyTest extends IntegrationTestCase
         $before = (new DatabaseDigest($this->app->unit->connection()))->all();
         $this->reject(fn (): mixed => $s->act('holdem-one', $s->first, 'start'), DomainException::class);
         self::assertSame($before, (new DatabaseDigest($this->app->unit->connection()))->all());
+    }
+
+    public function testBlockedProfileCannotReadPrivateCardsOrReplayAStoredHand(): void
+    {
+        $this->table();
+        $s = $this->scenario;
+        $s->start();
+        $command = $s->envelope('holdem-one', $s->second, 'disconnect');
+        $hand = $this->app->commands->execute($s->second, $command);
+        self::assertCount(2, $hand['engine']['data']['game']['structured']['own_cards']);
+        $this->app->players->profiles->changeStatus($s->second->player, ProfileStatus::Blocked);
+        $actor = $this->app->players->access->current($s->second);
+        $view = $this->app->lobby->views->item(new ItemId('holdem-one'), $actor);
+        self::assertSame([], $view->engine->data['game']['structured']['own_cards']);
+        $this->reject(fn (): array => $this->app->commands->execute($s->second, $command), DomainException::class);
     }
 }

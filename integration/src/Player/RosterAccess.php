@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace P5ych0\GameIntegration\Player;
 
+use DomainException;
+use P5ych0\CardGames\Table\Seat;
 use P5ych0\CardGames\Table\TableOperation;
 use P5ych0\GameIntegration\Runtime\Clock;
 use P5ych0\GameIntegration\Storage\PgTableStore;
@@ -25,8 +27,16 @@ final readonly class RosterAccess
         $table = $this->tables->find($id->value);
         $this->locks->acquire($table, $table->ownerId, TableOperation::Start);
         foreach ($table->seats() as $seat) {
-            $actor = $this->access->current(new PlayerContext(new PlayerId($seat->playerId), $seat->controllerId));
-            (new RoomAccess())->requireView($room, $actor, $this->clock->now());
+            if (!$this->visible($room, $seat)) {
+                throw new DomainException('Every seat must have current room access to start.');
+            }
         }
+    }
+
+    public function visible(Room $room, Seat $seat): bool
+    {
+        $actor = $this->access->current(new PlayerContext(new PlayerId($seat->playerId), $seat->controllerId));
+
+        return (new RoomAccess())->visible($room, $actor, $this->clock->now());
     }
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace P5ych0\GameIntegration\Player;
 
+use P5ych0\CardGames\Table\HouseAccount;
 use P5ych0\CardGames\Table\Table;
 use P5ych0\CardGames\Table\TableMode;
 use P5ych0\CardGames\Table\TableOperation;
@@ -48,7 +49,7 @@ final readonly class CardLocks
             }
         }
         if ($table->config()->profile === 'blackjack' && in_array($operation, [TableOperation::Start, TableOperation::Settle], true)) {
-            $ids[] = $table->ownerId;
+            $ids[] = HouseAccount::forOwner($table->ownerId);
         }
 
         return $ids;
@@ -59,7 +60,7 @@ final readonly class CardLocks
         if ($table->config()->funding->mode !== TableMode::ProfileReserved) {
             return false;
         }
-        if (in_array($operation, [TableOperation::Leave, TableOperation::Close, TableOperation::Expire], true)) {
+        if (in_array($operation, [TableOperation::Leave, TableOperation::Close, TableOperation::Expire, TableOperation::Reconnect], true)) {
             return $table->match() === null;
         }
 

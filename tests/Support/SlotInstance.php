@@ -6,14 +6,17 @@ namespace P5ych0\GameLobby\Tests\Support;
 
 use DomainException;
 use P5ych0\GameLobby\Access\AccessContext;
+use P5ych0\GameLobby\Catalog\Room;
 use P5ych0\GameLobby\Engine\ActionList;
 use P5ych0\GameLobby\Engine\ActionPurpose;
 use P5ych0\GameLobby\Engine\AuthorizedCommand;
 use P5ych0\GameLobby\Engine\CommandResult;
 use P5ych0\GameLobby\Engine\EngineAction;
 use P5ych0\GameLobby\Engine\ItemView;
+use P5ych0\GameLobby\Engine\Participation;
+use P5ych0\GameLobby\Engine\SessionAccess;
 
-final readonly class SlotInstance extends FixtureInstance
+final readonly class SlotInstance extends FixtureInstance implements SessionAccess
 {
     public function summary(AccessContext $viewer): ItemView
     {
@@ -21,6 +24,20 @@ final readonly class SlotInstance extends FixtureInstance
 
         return new ItemView($this->id, $state['revision'], $state['busy'], !$state['closed'] && !$state['busy'],
             data: $this->publicData($state, $viewer));
+    }
+
+    public function participation(AccessContext $actor): ?Participation
+    {
+        $view = $this->summary($actor);
+
+        return $view->data['ownParticipation'] === null ? null : new Participation('round-'.$view->revision, $view, 'collect');
+    }
+
+    public function suspend(Room $room, string $playerId): ?string
+    {
+        $state = $this->store->read($this->id->value);
+
+        return isset($state['members'][$playerId]) ? 'round-'.$state['revision'] : null;
     }
 
     public function availableActions(AccessContext $actor): ActionList

@@ -1,4 +1,4 @@
-![Coverage](https://img.shields.io/badge/coverage-87.75%25-green) ![Tests](https://img.shields.io/badge/tests-47_passed-brightgreen)
+![Coverage](https://img.shields.io/badge/coverage-91.53%25-green) ![Tests](https://img.shields.io/badge/tests-96_passed-brightgreen)
 
 # PostgreSQL integration reference
 
@@ -28,6 +28,7 @@ From `~/Work/gameLobby/integration`:
 bash scripts/check.sh
 bash scripts/coverage.sh
 bash scripts/demo.sh
+bash scripts/check.sh benchmark
 ```
 
 Each command creates a uniquely named Compose project with temporary PostgreSQL
@@ -144,11 +145,56 @@ Before starting a card match, the gateway checks every occupied seat against the
 current room invitations and host permissions while holding the room, item and
 participant locks. Revoked or expired guest access rejects the entire start.
 
+### Public reads and house funding
+
+See [catalogue queries and the Blackjack bank](docs/TABLE-READS.md) and
+[private history, reserves and outbox queries](docs/PLAYER-READS.md).
+Provision and fund `HouseAccount::forOwner($ownerId)` before a reserved
+Blackjack start. Only the host may assign this identity. Use the individual
+item endpoint for private views. Discovery returns a shorter public card summary.
+
+### Participation and settlement boundaries
+
+After start, an expired guest or an existing participant in a newly private room
+can use the item ID to read their current match. Include its exact `sessionId` for
+`act`, `ready-next`, `disconnect`, `reconnect` and `leave`. All current controller,
+profile and legal action checks apply. Active projections omit prior matches.
+Stored responses require the same authorization on replay. Room search and new
+admission remain unavailable without a current grant. The slot and roulette
+examples also allow the participant to finish their current round only.
+
+Revoking the last effective invitation in a private room disconnects an active
+card participant and suspends access to that session in one transaction. A second
+valid invitation or independent room authority preserves access. At the deadline,
+`TableMaintenance::expire` invokes the model timeout. Models without a timeout
+rule pause with funds intact. A manager can issue a fresh invitation so the
+participant can reconnect and finish. The demo engines have no timeout rule
+and require renewed permission to finish a revoked round.
+
+Waiting-seat disconnection and reservation expiry have separate deadlines.
+A 120-second disconnect releases a still-valid hold. At 600 seconds an expired
+hold is recorded as expired. Both timer processing and reconnect apply the
+deadline before letting a controller take the seat. A reconnect after a waiting
+deadline returns the updated table with the seat removed. A timer run that
+finds no outstanding deadline due leaves both table and item revisions intact.
+Card maintenance checks the placement engine before loading a table because
+separate engines can use the same instance ID.
+
+Use `CommandKind::RemoveItem` with current room and item revisions to close a
+placed table. Direct engine `close` is unavailable. Removal checks quotas and
+discards deferred configuration. An active match settles on its frozen terms
+before the placement disappears. See `RemovalSettlementTest`,
+`FundedTableBoundaryTest`, `StartAuthorizationTest` and `MatchRaceTest`.
+
 Trusted hosts may inject a `TableRegistryFactory` into `Application` to supply
 model variants with `HandlesTimeout` and `HandlesCancellation`. Expiry and owner
 cancellation use those rules and atomically schedule terminal settlements. See
 `tests/TimeoutSettlementTest.php` for exact payouts and failure recovery. The
 catalogue schema continues to constrain the admitted profiles and options.
+A wrapper must implement `RefundableBeforePlay` and delegate to its game if it
+permits pre-play refunds. An initial deal may already have crossed the boundary
+at session revision zero. A custom cancellation policy is a trusted rules
+decision. The example's forced fold is specific to the test model.
 
 The separate sibling [Octane verification host](https://github.com/p5ych0/gameOctane) installs
 this application as a dependency and tests real HTTP worker reuse and restart.

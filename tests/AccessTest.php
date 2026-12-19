@@ -7,8 +7,10 @@ namespace P5ych0\GameLobby\Tests;
 use P5ych0\GameLobby\Access\AccessContext;
 use P5ych0\GameLobby\Access\RoomInvitation;
 use P5ych0\GameLobby\Catalog\ItemFilter;
+use P5ych0\GameLobby\Engine\AuthorizedCommand;
 use P5ych0\GameLobby\Identity\ItemId;
 use P5ych0\GameLobby\Identity\RoomId;
+use P5ych0\GameLobby\Policy\RoomPolicy;
 use P5ych0\GameLobby\Policy\Unit;
 use P5ych0\GameLobby\Tests\Support\LobbyScenario;
 use P5ych0\GameLobby\Tests\Support\LobbyTestCase;
@@ -78,5 +80,52 @@ final class AccessTest extends LobbyTestCase
         $this->reject(fn (): mixed => $s->act('slot', 'collect', $admin), 'action_unavailable');
         self::assertSame('42', $s->app->views->item(new ItemId('slot'), $player)->engine->data['ownParticipation']);
         $this->reject(fn (): mixed => $s->app->views->item(new ItemId('slot'), AccessContext::verified('42', 'wrong-controller', true)));
+    }
+
+    public function testContinuationScopeCannotReadTheRoomOrSwitchSessions(): void
+    {
+        $s = new LobbyScenario();
+        $guest = AccessContext::verified('42', 'phone', true);
+        $s->add('table');
+        $s->add('slot', 'slot', 'classic');
+        $room = $s->open();
+        $s->act('slot', 'spin', $guest, ['stake' => 1]);
+        $data = $room->policy->toArray();
+        $data['visibility'] = 'private';
+        $room = $s->app->rooms->configure($room->id, $room->revision, $s->owner, RoomPolicy::fromArray($data));
+        self::assertSame([], $s->app->views->search($guest));
+        $this->reject(fn (): mixed => $s->app->views->room($room->id, $guest));
+        $this->reject(fn (): mixed => $s->app->views->item(new ItemId('table'), $guest));
+        $view = $s->app->views->item(new ItemId('slot'), $guest);
+        self::assertSame(['collect'], array_keys($s->app->commands->actions($view->id, $guest)->actions));
+        $this->reject(fn (): mixed => $s->act('slot', 'collect', $guest));
+        $command = new AuthorizedCommand('collect', $view->engine->id, $guest, 'collect',
+            $view->engine->revision, sessionId: 'round-'.$view->engine->revision);
+        $result = $s->app->commands->execute($view->id, $view->revision, $command);
+        self::assertFalse($result->accepting);
+        self::assertSame(1, $result->engine->data['rounds']);
+        $this->reject(fn (): mixed => $s->app->views->item($view->id, $guest));
+    }
+
+    public function testRevocationBlocksContinuationUntilReauthorization(): void
+    {
+        $s = new LobbyScenario();
+        $guest = AccessContext::verified('42', 'phone', true);
+        $s->add('table');
+        $s->add('slot', 'slot', 'classic');
+        $room = $s->open();
+        $data = $room->policy->toArray();
+        $data['visibility'] = 'private';
+        $room = $s->app->rooms->configure($room->id, $room->revision, $s->owner, RoomPolicy::fromArray($data));
+        foreach (['first', 'second'] as $id) {
+            $room = $s->app->rooms->invite($room->id, $room->revision, $s->owner, new RoomInvitation($id, '42', $s->clock->now() + 10));
+        }
+        $view = $s->act('slot', 'spin', $guest, ['stake' => 1]);
+        $room = $s->app->rooms->revoke($room->id, $room->revision, $s->owner, 'first');
+        self::assertTrue($s->app->views->item($view->id, $guest)->engine->busy);
+        $room = $s->app->rooms->revoke($room->id, $room->revision, $s->owner, 'second');
+        $this->reject(fn (): mixed => $s->app->views->item($view->id, $guest));
+        $s->app->rooms->invite($room->id, $room->revision, $s->owner, new RoomInvitation('new', '42', $s->clock->now() + 10));
+        self::assertSame(1, $s->act('slot', 'collect', $guest)->engine->data['rounds']);
     }
 }

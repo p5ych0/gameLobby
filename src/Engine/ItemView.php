@@ -13,7 +13,7 @@ final readonly class ItemView
     public array $data;
 
     public function __construct(public InstanceId $id, public int $revision, public bool $busy, public bool $accepting,
-        public ?int $freeSeats = null, public ?Domain $entry = null, array $data = [])
+        public ?int $freeSeats = null, public ?Domain $entry = null, array $data = [], public bool $closed = false)
     {
         $this->data = ScalarData::copy($data);
     }

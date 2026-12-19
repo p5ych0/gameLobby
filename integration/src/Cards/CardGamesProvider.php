@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace P5ych0\GameIntegration\Cards;
 
 use InvalidArgumentException;
-use DomainException;
+use P5ych0\GameLobby\Engine\PublicListings;
 use P5ych0\GameIntegration\Command\ResponseAuthorizer;
 use P5ych0\GameIntegration\Command\StartAuthorizer;
 use P5ych0\GameLobby\Catalog\Room;
@@ -22,7 +22,7 @@ use P5ych0\GameLobby\Policy\RoomPolicy;
 use P5ych0\GameLobby\Policy\RuleRegistry;
 use P5ych0\GameLobby\Policy\SpecValidator;
 
-final readonly class CardGamesProvider implements EngineProvider, ResponseAuthorizer, StartAuthorizer
+final readonly class CardGamesProvider implements EngineProvider, PublicListings, ResponseAuthorizer, StartAuthorizer
 {
     public function __construct(private CardRuntime $runtime, private CardSchema $schema, private RuleRegistry $rules)
     {
@@ -64,9 +64,12 @@ final readonly class CardGamesProvider implements EngineProvider, ResponseAuthor
 
     public function restore(InstanceId $id): EngineInstance
     {
-        $this->runtime->store->find($id->value);
-
         return new CardInstance($this->runtime, $id);
+    }
+
+    public function listings(array $ids): array
+    {
+        return $this->runtime->store->listings($ids);
     }
 
     public function authorizeStart(InstanceId $id, Room $room): void
@@ -76,11 +79,7 @@ final readonly class CardGamesProvider implements EngineProvider, ResponseAuthor
 
     public function authorizeResponse(InstanceId $id, AccessContext $actor, ?string $action, bool $replay): void
     {
-        if ($action === 'reconnect' && !$replay) {
-            if ($this->runtime->store->find($id->value)->seat($actor->requirePlayer()) === null) {
-                throw new DomainException('Only the authenticated seat owner can reconnect.');
-            }
-
+        if ($action === 'reconnect' && !$replay && $this->runtime->store->find($id->value)->seat($actor->requirePlayer()) !== null) {
             return;
         }
         $this->runtime->tables->view($id->value, $this->runtime->actors->from($actor));

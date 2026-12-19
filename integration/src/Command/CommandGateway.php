@@ -17,6 +17,7 @@ final readonly class CommandGateway
 
     public function execute(PlayerContext $verified, CommandEnvelope $command): array
     {
+        (new CommandInput())->validate($command);
         $response = $this->unit->run(function () use ($verified, $command): array {
             $actor = $this->identities->current($verified);
             $this->access->require($command, $actor);

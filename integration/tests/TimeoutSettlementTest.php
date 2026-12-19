@@ -45,12 +45,32 @@ final class TimeoutSettlementTest extends IntegrationTestCase
         self::assertSame('settling', $table->status()->value);
         $match = $table->match()->context->matchId;
         self::assertSame([$match], $this->app->cards->runtime->jobs->pending());
+        $digest = new DatabaseDigest($this->app->unit->connection());
+        $scheduled = $digest->all();
         $maintenance->expire(new ItemId('holdem-one'));
+        self::assertSame($scheduled, $digest->all());
         self::assertSame([$match], $this->app->cards->runtime->jobs->pending());
         $this->app->settlements->run($match);
         self::assertSame([], $this->app->cards->runtime->jobs->pending());
         self::assertSame(2990, $this->scenario->balance($this->scenario->first)->available->units);
         self::assertSame(3010, $this->scenario->balance($this->scenario->second)->available->units);
+    }
+
+    public function testCancellationAfterAutomaticDealUsesTheModelBeforeAnyPlayerCommand(): void
+    {
+        $this->customGame();
+        $s = $this->scenario;
+        $s->act('holdem-one', $s->first, 'cancel');
+        $table = $this->app->cards->runtime->store->find('table-holdem-one');
+        $match = $table->match()->context->matchId;
+        self::assertSame([$match], $this->app->cards->runtime->jobs->pending());
+        $this->app->settlements->run($match);
+        $this->app->settlements->run($match);
+        self::assertSame(2990, $s->balance($s->first)->available->units);
+        self::assertSame(3010, $s->balance($s->second)->available->units);
+        self::assertSame(0, $s->balance($s->first)->reservedForPlay->units);
+        self::assertSame(0, $s->balance($s->second)->reservedForPlay->units);
+        self::assertSame([], $this->app->cards->runtime->jobs->pending());
     }
 
     public function testOwnerCancellationUsesCustomRulesAndSchedulesFinalSettlement(): void

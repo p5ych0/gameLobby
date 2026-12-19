@@ -7,6 +7,7 @@ namespace P5ych0\GameLobby\Catalog;
 use DomainException;
 use P5ych0\GameLobby\Access\AccessContext;
 use P5ych0\GameLobby\Engine\ItemSpec;
+use P5ych0\GameLobby\Engine\SessionAccess;
 use P5ych0\GameLobby\Engine\ValidatedSpec;
 use P5ych0\GameLobby\Policy\PolicyViolation;
 use P5ych0\GameLobby\Storage\CatalogRepository;
@@ -74,7 +75,14 @@ final readonly class ItemLifecycle
 
     public function synchronize(Room $room, RoomItem $item, AccessContext $actor): RoomItem
     {
-        if ($item->status === ItemStatus::Removed || $this->engines->instance($item)->summary($actor)->busy) {
+        if ($item->status === ItemStatus::Removed) {
+            return $item;
+        }
+        $summary = $this->engines->instance($item)->summary($actor);
+        if ($summary->closed) {
+            return $item->revise(ItemStatus::Removed, false);
+        }
+        if ($summary->busy) {
             return $item;
         }
         if ($item->status === ItemStatus::Draining || $room->status === RoomStatus::Closed) {
@@ -94,13 +102,41 @@ final readonly class ItemLifecycle
         }
     }
 
-    public function updateRoomItems(Room $room, AccessContext $actor, bool $closing): void
+    /** The caller owns the exclusive room lock. Acquire item locks before engine locks. */
+    private function lockedItems(Room $room): array
     {
         $items = $this->repository->items($room->id);
         usort($items, static fn (RoomItem $left, RoomItem $right): int => strcmp($left->id->value, $right->id->value));
         foreach ($items as $item) {
             $this->repository->store->lock(RecordKind::Item, $item->id->value);
-            $current = $this->repository->item($item->id);
+        }
+
+        return $items;
+    }
+
+    public function suspend(Room $room, string $playerId): array
+    {
+        $blocked = [];
+        foreach ($this->lockedItems($room) as $item) {
+            if (!in_array($item->status, [ItemStatus::Active, ItemStatus::Draining], true)) {
+                continue;
+            }
+            $instance = $this->engines->instance($item);
+            if ($instance instanceof SessionAccess) {
+                $session = $instance->suspend($room, $playerId);
+                if ($session !== null) {
+                    $blocked[$item->id->value] = $session;
+                    $this->save($item, $item->revise($item->status, $item->accepting, pending: $item->pending));
+                }
+            }
+        }
+
+        return $blocked;
+    }
+
+    public function updateRoomItems(Room $room, AccessContext $actor, bool $closing): void
+    {
+        foreach ($this->lockedItems($room) as $current) {
             $after = $closing ? $this->remove($current) : $this->revalidate($room, $current, $actor);
             $this->save($current, $after);
         }

@@ -1,4 +1,4 @@
-[![CI](https://github.com/p5ych0/gameLobby/actions/workflows/ci.yml/badge.svg)](https://github.com/p5ych0/gameLobby/actions/workflows/ci.yml) ![Coverage](https://img.shields.io/badge/coverage-92.91%25-brightgreen) ![Tests](https://img.shields.io/badge/tests-54_passed-brightgreen)
+[![CI](https://github.com/p5ych0/gameLobby/actions/workflows/ci.yml/badge.svg)](https://github.com/p5ych0/gameLobby/actions/workflows/ci.yml) ![Coverage](https://img.shields.io/badge/coverage-93.41%25-brightgreen) ![Tests](https://img.shields.io/badge/tests-68_passed-brightgreen)
 
 # GameLobby
 
@@ -71,20 +71,53 @@ No bearer token or client-supplied role grants room access.
 ## Lifecycle and concurrency
 
 Upper quotas count reserved, active, suspended and draining placements. Operational
-minima count active objects, including busy ones. Removing the last required object
-requires pausing or closing the room first. A failed engine creation releases all
-quota through rollback. Instance placement identities are unique and retained for audit.
+minima count a busy item only if the catalogue allows future entry under its
+current terms or has validated pending terms. When a change conflicts with pending terms, the
+quota check excludes that item even if its current terms would still qualify.
+For example, if a table with a 600-chip buy-in has a pending buy-in of 750,
+lowering the room maximum to 700 can fail the minimum. Set compatible pending
+terms first, pause the room or add a suitable replacement. The check runs when
+changing policy so an unmet minimum cannot roll back a later payout. A failed
+engine creation rolls back its quota.
+Instance placement identities are unique and retained for audit.
 
 Changing a busy item's terms saves pending conditions without changing its current
 match. Incompatible items stop accepting new entrants. Waiting engines invalidate
 consent and release holds through their adapter before another start. Removing a busy
-item drains it; quota becomes free only after its engine reports completion of settlement.
+item discards pending conditions and starts draining. The placement still counts
+toward the upper quota until settlement. An engine reporting a closed item through
+`ItemView::closed` cannot be reconfigured by background synchronization.
 `commands->synchronize` reconciles a background engine completion with the catalogue.
+
+An adapter can implement `SessionAccess` for sessions that outlive room admission.
+After ordinary invitation expiry or a room becoming private, a verified active
+participant can still read their current item and complete that session. The
+engine supplies its scoped projection and permitted actions. Commands must carry
+the exact session ID. Room views, search, other items and new admissions still
+require current room access. Explicit revocation of the last effective grant
+suspends continuation until managed recovery. A fresh invitation clears that
+participant's suspension. Engines without this capability require room access
+at every step.
 
 The host owns durable command receipts and authorization before replay. This core
 rejects stale revisions; it does not claim that repeated commands are automatically
 idempotent. A database adapter must implement cross-process locks, revision CAS and
 unique placements. Engine execution cannot do external provider I/O inside a transaction.
+
+## Reading catalogue pages
+
+`CatalogViews::rooms` and `CatalogViews::search` return up to 20 visible
+results by default. Choose a limit from 1 to 100 and pass the final returned
+`RoomId` or `ItemId` as the exclusive `after` cursor for the next request.
+Keep the same filter. IDs sort in byte order, including numeric strings.
+A short page ends traversal. Access and current terms are checked again on
+each page. Sparse permissions can require scanning several batches.
+
+`CatalogStore` supplies ordered candidate reads, bulk room lookup and grouped
+counts. An engine can implement `PublicListings` for batched public summaries.
+The fallback uses a spectator view. Use `item` with the verified actor for
+private gameplay. The [PostgreSQL implementation](integration/docs/TABLE-READS.md)
+demonstrates this split and includes measurements.
 
 ## Extending engines and rules
 

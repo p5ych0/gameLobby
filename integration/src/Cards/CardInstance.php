@@ -11,6 +11,7 @@ use P5ych0\CardGames\Table\TableCommand;
 use P5ych0\CardGames\Table\TableOperation;
 use P5ych0\CardGames\Table\TableStatus;
 use P5ych0\GameLobby\Access\AccessContext;
+use P5ych0\GameLobby\Catalog\Room;
 use P5ych0\GameLobby\Engine\ActionList;
 use P5ych0\GameLobby\Engine\ActionPurpose;
 use P5ych0\GameLobby\Engine\AuthorizedCommand;
@@ -19,10 +20,12 @@ use P5ych0\GameLobby\Engine\CommandResult;
 use P5ych0\GameLobby\Engine\EngineAction;
 use P5ych0\GameLobby\Engine\EngineInstance;
 use P5ych0\GameLobby\Engine\ItemView;
+use P5ych0\GameLobby\Engine\Participation;
+use P5ych0\GameLobby\Engine\SessionAccess;
 use P5ych0\GameLobby\Engine\ValidatedSpec;
 use P5ych0\GameLobby\Identity\InstanceId;
 
-final readonly class CardInstance implements EngineInstance
+final readonly class CardInstance implements EngineInstance, SessionAccess
 {
     public function __construct(private CardRuntime $runtime, private InstanceId $id)
     {
@@ -32,21 +35,51 @@ final readonly class CardInstance implements EngineInstance
     {
         $table = $this->runtime->store->find($this->id->value);
         $seat = $table->seat($viewer->playerId);
-        if ($seat !== null && $seat->controllerId !== $viewer->controllerId) {
-            return $this->runtime->views->from($this->runtime->tables->view($this->id->value, TableActor::system()));
+        if ($seat !== null && (!$viewer->profileActive || $seat->controllerId !== $viewer->controllerId)) {
+            return $this->runtime->views->from($this->runtime->view($table, TableActor::system()));
         }
 
-        return $this->runtime->views->from($this->runtime->tables->view($this->id->value, $this->runtime->actors->from($viewer)));
+        return $this->runtime->views->from($this->runtime->view($table, $this->runtime->actors->from($viewer)));
+    }
+
+    public function participation(AccessContext $actor): ?Participation
+    {
+        $view = $this->summary($actor);
+        $session = $view->data['session_id'];
+        if ($session === null || !in_array($actor->requirePlayer(), array_column($view->data['mapping'], 'player_id'), true)) {
+            return null;
+        }
+
+        return new Participation($session, $view, 'act', 'ready-next', 'disconnect', 'reconnect', 'leave');
+    }
+
+    public function suspend(Room $room, string $playerId): ?string
+    {
+        $table = $this->runtime->store->find($this->id->value);
+        $seat = $table->seat($playerId);
+        $match = $table->match();
+        if ($seat === null || $match === null || $this->runtime->rosterAccess->visible($room, $seat)) {
+            return null;
+        }
+        if ($seat->disconnectedUntil === null && $table->status() !== TableStatus::Settling) {
+            $this->runtime->tables->disconnectParticipant($table->id, $table->revision(), TableActor::system(), $playerId);
+        }
+
+        return $match->context->sessionId;
     }
 
     public function availableActions(AccessContext $actor): ActionList
     {
-        $table = $this->runtime->store->find($this->id->value);
+        return $this->actions($this->runtime->store->find($this->id->value), $actor);
+    }
+
+    private function actions(Table $table, AccessContext $actor): ActionList
+    {
         $seat = $table->seat($actor->playerId);
         if ($seat !== null && $seat->controllerId !== $actor->controllerId) {
             return new ActionList(new EngineAction('reconnect', 'Take control on this authenticated device', ActionPurpose::Play));
         }
-        $view = $this->runtime->tables->view($this->id->value, $this->runtime->actors->from($actor));
+        $view = $this->runtime->view($table, $this->runtime->actors->from($actor));
 
         return (new CardActions())->from($view, $actor->playerId);
     }
@@ -57,8 +90,11 @@ final readonly class CardInstance implements EngineInstance
         if ($command->instanceId->value !== $this->id->value) {
             throw new DomainException('A command targets another engine instance.');
         }
-        $this->availableActions($command->actor)->get($command->action);
         $before = $this->runtime->store->find($this->id->value);
+        $this->actions($before, $command->actor)->get($command->action);
+        if ($command->sessionId !== null && $command->sessionId !== $before->match()?->context->sessionId) {
+            throw new DomainException('The command targets another session.');
+        }
         $operation = TableOperation::from($command->action);
         $this->runtime->locks->acquire($before, $command->actor->playerId, $operation);
         $arguments = $command->arguments;
@@ -67,13 +103,20 @@ final readonly class CardInstance implements EngineInstance
         }
         $view = $this->runtime->tables->execute(new TableCommand($this->id->value, $command->expectedRevision,
             $operation, $arguments), $this->runtime->actors->from($command->actor));
+        if ($view->status === TableStatus::Settling || ($before->match() === null && $view->matchId !== null)) {
+            $this->recordMatch($before);
+        }
+
+        return new CommandResult($this->runtime->views->from($view));
+    }
+
+    private function recordMatch(Table $before): void
+    {
         $after = $this->runtime->store->find($this->id->value);
         if ($before->match() === null && $after->match() !== null) {
             $this->runtime->history->begin($after);
         }
         $this->runtime->jobs->schedule($after);
-
-        return new CommandResult($this->runtime->views->from($view));
     }
 
     public function configure(ValidatedSpec $spec): void

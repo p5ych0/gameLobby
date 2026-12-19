@@ -29,9 +29,13 @@ final readonly class ItemCommands
     {
         $item = $this->repository->item($id);
         $room = $this->repository->room($item->roomId);
-        $this->access->requireView($room, $actor, $this->clock->now());
+        $instance = $this->engines->instance($item);
+        $scope = $this->access->scope($room, $item, $actor, $this->clock->now(), $instance);
         $actions = [];
-        foreach ($this->engines->instance($item)->availableActions($actor)->actions as $action) {
+        foreach ($instance->availableActions($actor)->actions as $action) {
+            if ($scope !== null && !in_array($action->id, $scope->actions, true)) {
+                continue;
+            }
             try {
                 $this->requireAction($room, $item, $action, $actor);
                 $actions[] = $action;
@@ -49,21 +53,26 @@ final readonly class ItemCommands
             $before = $this->repository->item($id);
             $this->repository->store->lock(RecordKind::Room, $before->roomId->value, true);
             $room = $this->repository->room($before->roomId);
-            $this->access->requireView($room, $command->actor, $this->clock->now());
             $this->repository->store->lock(RecordKind::Item, $id->value);
             $item = $this->repository->item($id);
             if ($item->revision !== $itemRevision || $item->instanceId->value !== $command->instanceId->value) {
                 throw new DomainException('Stale placement or mismatched instance.');
             }
             $instance = $this->engines->instance($item);
+            $scope = $this->access->scope($room, $item, $command->actor, $this->clock->now(), $instance);
+            $scope?->requireAction($command->sessionId, $command->action);
             $action = $instance->availableActions($command->actor)->get($command->action);
             $this->requireAction($room, $item, $action, $command->actor);
-            $instance->execute($command);
+            $result = $instance->execute($command);
             $after = $this->lifecycle->synchronize($room, $item, $command->actor);
             if ($after === $item) {
                 $after = $item->revise($item->status, $item->accepting, pending: $item->pending);
             }
             $this->lifecycle->save($item, $after);
+            if ($scope !== null && !$result->view->busy) {
+                // End-of-session response only. The next placement may already have different terms.
+                return new PlacementView($id, $room->id, $after->revision, $after->status, false, $item->terms->spec, $result->view);
+            }
 
             return $this->views->item($id, $command->actor);
         });

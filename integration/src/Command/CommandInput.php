@@ -33,5 +33,15 @@ final readonly class CommandInput
         if ($actual !== $required) {
             throw new InvalidArgumentException('The command contains missing or unknown fields.');
         }
+        foreach ($data as $field => $value) {
+            $valid = match ($field) {
+                'arguments', 'spec', 'fields', 'policy' => is_array($value),
+                'expiresAt' => is_int($value),
+                default => is_string($value),
+            };
+            if (!$valid) {
+                throw new InvalidArgumentException('Invalid command field type for '.$field.'.');
+            }
+        }
     }
 }

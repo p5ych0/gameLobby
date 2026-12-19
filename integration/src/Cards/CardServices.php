@@ -37,7 +37,7 @@ final readonly class CardServices
         $locks = new CardLocks($players->store);
         $this->runtime = new CardRuntime($unit, $tables, $store, new CardConfiguration($schema, $tableRules),
             new CardActor($players->profiles), $locks, new CardHistory($players->store), new SettlementJobs($unit),
-            new RosterAccess($store, $players->access, $clock, $locks));
+            new RosterAccess($store, $players->access, $clock, $locks), $clock);
         $this->provider = new CardGamesProvider($this->runtime, $schema, $rules);
     }
 }

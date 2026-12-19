@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace P5ych0\GameIntegration\Tests;
 
+use DomainException;
 use P5ych0\GameIntegration\Tests\Support\RaceRunner;
 use P5ych0\GameIntegration\Tests\Support\RaceTestCase;
 use P5ych0\GamePlayer\Funds\LedgerAudit;
@@ -62,6 +63,25 @@ final class MatchRaceTest extends RaceTestCase
             self::assertCount(0, $table->seats());
             self::assertSame(3000, $s->balance($s->first)->available->units);
         }
+        (new LedgerAudit($this->app->players->store))->verify();
+    }
+
+    public function testReconnectAndExpiryAtTheSameDeadlineReleaseTheHoldExactlyOnce(): void
+    {
+        $this->table();
+        $s = $this->scenario;
+        $s->act('holdem-one', $s->first, 'join', ['seat' => 2]);
+        $s->act('holdem-one', $s->first, 'disconnect');
+        $reconnect = $s->envelope('holdem-one', $s->first, 'reconnect');
+        $results = (new RaceRunner())->run($this->command($reconnect, $s->first, 2000000120),
+            ['kind' => 'expire', 'itemId' => 'holdem-one', 'time' => 2000000120]);
+        self::assertTrue($results[1]['ok']);
+        self::assertContains($results[0]['type'] ?? null, [null, DomainException::class]);
+        self::assertSame([], $this->app->cards->runtime->store->find('table-holdem-one')->seats());
+        self::assertSame(3000, $s->balance($s->first)->available->units);
+        self::assertSame(0, $s->balance($s->first)->reservedForPlay->units);
+        self::assertSame(['released'], array_column($this->app->players->store->scan(RecordKind::Reserve), 'state'));
+        self::assertCount(4, $this->app->players->store->scan(RecordKind::Journal));
         (new LedgerAudit($this->app->players->store))->verify();
     }
 }

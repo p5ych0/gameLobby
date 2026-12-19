@@ -5,6 +5,10 @@ declare(strict_types=1);
 namespace P5ych0\GameIntegration\Storage;
 
 use DomainException;
+use P5ych0\GamePlayer\History\HistoryPage;
+use P5ych0\GamePlayer\History\HistoryQuery;
+use P5ych0\GamePlayer\Identity\ParticipationId;
+use P5ych0\GamePlayer\Identity\PlayerId;
 use P5ych0\GamePlayer\Storage\PlayerStore;
 use P5ych0\GamePlayer\Storage\RecordKind;
 use P5ych0\GamePlayer\Support\ScalarData;
@@ -12,10 +16,12 @@ use P5ych0\GamePlayer\Support\ScalarData;
 final readonly class PgPlayerStore implements PlayerStore
 {
     private Sql $sql;
+    private PgHistory $history;
 
     public function __construct(private PgUnit $unit, private PlayerMetadata $metadata = new PlayerMetadata())
     {
         $this->sql = new Sql($unit);
+        $this->history = new PgHistory($unit);
     }
 
     public function transaction(): PgUnit
@@ -44,6 +50,9 @@ final readonly class PgPlayerStore implements PlayerStore
         $this->sql->execute('INSERT INTO player_records (kind, id, document, engine_id, instance_id,
             player_id, participation_id, seat_id, role, state, match_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             [$kind->value, $key, json_encode(ScalarData::copy($data), JSON_THROW_ON_ERROR), ...$this->metadata->fields($kind, $data)]);
+        if ($kind === RecordKind::Journal || $kind === RecordKind::Game) {
+            $this->history->insert($kind, $key, $data);
+        }
     }
 
     public function replace(RecordKind $kind, string $key, array $data): void
@@ -59,6 +68,9 @@ final readonly class PgPlayerStore implements PlayerStore
         if ($statement->rowCount() !== 1) {
             throw new DomainException('Unknown player record.');
         }
+        if ($kind === RecordKind::Game) {
+            $this->history->complete($key, $data);
+        }
         if ($kind === RecordKind::Account && $old['reserved_play'] > $data['reserved_play'] && $data['available'] > $old['available']) {
             $this->unit->faults->hit('after-first-payout');
         }
@@ -72,6 +84,41 @@ final readonly class PgPlayerStore implements PlayerStore
         }
 
         return $records;
+    }
+
+    public function history(RecordKind $kind, PlayerId $player, HistoryQuery $query): HistoryPage
+    {
+        return $this->history->page($kind, $player, $query);
+    }
+
+    public function activeReserves(string $engineId, string $matchId, ?ParticipationId $participation): array
+    {
+        if (str_contains($engineId, "\0") || str_contains($matchId, "\0")) {
+            return [];
+        }
+        $query = "SELECT document FROM player_records
+            WHERE kind = 'reserve' AND state = 'active' AND engine_id = ? AND match_id = ?";
+        $parameters = [$engineId, $matchId];
+        if ($participation !== null) {
+            $query .= ' AND participation_id = ?';
+            $parameters[] = $participation->value;
+        }
+
+        return array_map(static fn (array $row): array => json_decode($row['document'], true, 64, JSON_THROW_ON_ERROR),
+            $this->sql->rows($query, $parameters));
+    }
+
+    public function readyTransfers(int $now, int $limit): array
+    {
+        $rows = $this->sql->rows(<<<'SQL'
+            SELECT id FROM player_records
+            WHERE kind = 'outbox' AND (document::json->>'complete')::boolean = false
+              AND greatest((document::json->>'due_at')::bigint, (document::json->>'lease_until')::bigint) <= ?
+            ORDER BY greatest((document::json->>'due_at')::bigint, (document::json->>'lease_until')::bigint), id COLLATE "C"
+            LIMIT ?
+            SQL, [$now, $limit]);
+
+        return array_column($rows, 'id');
     }
 
     public function nextSequence(): int

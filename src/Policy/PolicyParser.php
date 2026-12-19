@@ -80,8 +80,14 @@ final readonly class PolicyParser
             return new Domain($base->type, $base->unit, values: $value);
         }
         $this->keys($value, ['min', 'max', 'unit'], $path);
-        $unit = isset($value['unit']) ? Unit::from($value['unit']) : $base->unit;
-        if (!isset($value['min'], $value['max'])) {
+        $unit = $base->unit;
+        if (array_key_exists('unit', $value)) {
+            $unit = is_string($value['unit']) ? Unit::tryFrom($value['unit']) : null;
+            if ($unit === null) {
+                throw new PolicyViolation('invalid_unit', $path);
+            }
+        }
+        if (!is_int($value['min'] ?? null) || !is_int($value['max'] ?? null)) {
             throw new PolicyViolation('invalid_range', $path);
         }
 

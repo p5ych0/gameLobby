@@ -1,18 +1,18 @@
 # Integration verification
 
-Verified locally on 2026-12-18 with PHP 8.5.11, PHPUnit 13.5.4, PCOV 1.0.12 and PostgreSQL 17.
+Verified locally on 2026-12-19 with PHP 8.5.11, PHPUnit 13.5.4, PCOV 1.0.12 and PostgreSQL 17.
 
 | Gate | Result |
 | --- | --- |
-| Clean Compose `bash scripts/check.sh` | Passed |
-| Clean Compose `bash scripts/coverage.sh` | Passed, 47 tests / 255 assertions |
+| Compose equivalent of `bash scripts/check.sh` | Passed |
+| Compose equivalent of `bash scripts/coverage.sh` | Passed, 96 tests / 627 assertions |
 | Failures / errors / skipped | 0 / 0 / 0 |
-| PHP rule checker | 88 files, zero violations |
+| PHP rule checker | 98 files, zero violations |
 | Rule checker mutation controls | All 20 invalid fixtures rejected |
-| Executable line coverage | 87.75% (781/890), rounded from Clover |
-| Clean Compose `bash scripts/demo.sh` | Passed |
+| Executable line coverage | 91.53% (983/1074), rounded from Clover |
+| Compose equivalent of `bash scripts/demo.sh` | Passed |
 
-The exact final coverage report is `../coverage/run-CHpv1nLw/html/index.html`;
+The exact final coverage report is `../coverage/run-gsdgiinteg5/html/index.html`;
 Clover, JUnit and the text report are in that directory. Coverage includes only this
 application's source. Separate race-child process coverage is not merged; standalone
 GamePlayer, GameLobby and CardGames sources have their own reports.
@@ -54,3 +54,20 @@ The two additional start-receipt regressions pass for guest invitation revocatio
 and expiry after commit. Existing sender/controller authorization still precedes
 receipt disclosure; roster start authorization runs only for new execution.
 Composer-installed resource lookup is also exercised by the clean Octane host.
+
+
+## Additional regressions
+
+The current gate includes all eight profile round trips, two concurrent
+Blackjack starts sharing a single bank, a 3:2 payout, competing journal
+reversals, provider reconciliation, active session access, seat expiry and
+reconnect races, quota preservation through settlement and a repeated
+maintenance worker with a database digest check. Malformed engine envelopes
+fail validation before authorization routines consume their typed fields.
+The same command ID remains usable after correction.
+
+The integration workflow records all checked repository revisions in
+`coverage/revisions.txt`. Separate CardGames and GamePlayer integration
+workflows exercise the changed package against the other default branches.
+This local verification used the working trees. Remote workflow runs require
+the corresponding changes to be present in their respective repositories.

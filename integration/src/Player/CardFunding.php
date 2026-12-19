@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace P5ych0\GameIntegration\Player;
 
+use DomainException;
 use P5ych0\CardGames\Table\MatchContext;
+use P5ych0\GamePlayer\Storage\RecordKind;
 use P5ych0\CardGames\Table\PlayReservation;
 use P5ych0\CardGames\Table\ReservationPort;
 use P5ych0\CardGames\Table\ReservationRequest;
@@ -43,6 +45,9 @@ final readonly class CardFunding implements ReservationPort
 
     public function reserve(ReservationRequest $request): PlayReservation
     {
+        if ($request->seatId === 'house' && $this->store->read(RecordKind::Profile, $request->playerId) === null) {
+            throw new DomainException('A funded table requires a provisioned house account.');
+        }
         $this->reserves->reserve($this->request($request));
         $this->transaction()->faults->hit('after-reserve');
 

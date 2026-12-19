@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace P5ych0\GameIntegration\Player;
 
+use P5ych0\CardGames\Table\HouseAccount;
 use P5ych0\GameIntegration\Storage\PgPlayerStore;
 use P5ych0\GameIntegration\Storage\Sql;
 use P5ych0\GameLobby\Access\AccessContext;
@@ -25,6 +26,7 @@ final readonly class HostAccess
 
     public function current(PlayerContext $verified): AccessContext
     {
+        HouseAccount::requirePersonal($verified->player->value);
         $profile = (new ProfileRepository($this->players))->get($verified->player);
         $row = $this->sql->one('SELECT claims FROM host_claims WHERE player_id = ?', [$verified->player->value]);
         $claims = $row === null ? [] : json_decode($row['claims'], true, 64, JSON_THROW_ON_ERROR);

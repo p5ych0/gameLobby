@@ -82,6 +82,11 @@ final class PolicyTest extends LobbyTestCase
         return [
             'negative minimum' => [['minItems' => -1], 'invalid_quota'],
             'zero room capacity' => [['maxItems' => 0], 'invalid_quota'],
+            'unknown unit' => [['engines' => ['slot' => ['baseBetChips' => ['unit' => 'credits']]]], 'invalid_unit'],
+            'non-string unit' => [['engines' => ['slot' => ['baseBetChips' => ['unit' => 1]]]], 'invalid_unit'],
+            'explicit null unit' => [['engines' => ['slot' => ['baseBetChips' => ['unit' => null]]]], 'invalid_unit'],
+            'string minimum' => [['engines' => ['slot' => ['baseBetChips' => ['min' => '1']]]], 'invalid_range'],
+            'boolean maximum' => [['engines' => ['slot' => ['baseBetChips' => ['max' => true]]]], 'invalid_range'],
             'unreachable engine minimum' => [['engines' => ['cards' => ['minItems' => 5, 'maxItems' => 5]]], 'unreachable_minimum'],
             'unreachable room minimum' => [['minItems' => 6, 'maxItems' => 6], 'unreachable_quota'],
             'unknown required rule' => [['required' => ['luck' => true]], 'unknown_requirement'],

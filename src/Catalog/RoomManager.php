@@ -119,18 +119,36 @@ final readonly class RoomManager
                 throw new DomainException('Invitation identifiers are unique.');
             }
 
-            return $room->revise(invitations: [...array_values($room->invitations), $invitation]);
+            $suspended = $room->suspended;
+            unset($suspended[$invitation->recipientId]);
+
+            return $room->revise(invitations: [...array_values($room->invitations), $invitation], suspended: $suspended);
         });
     }
 
     public function revoke(RoomId $id, int $revision, AccessContext $actor, string $invitationId): RoomView
     {
-        return $this->change($id, $revision, $actor, static function (Room $room) use ($invitationId): Room {
+        return $this->change($id, $revision, $actor, function (Room $room) use ($invitationId): Room {
             $invitation = $room->invitations[$invitationId] ?? throw new DomainException('Unknown invitation.');
             $invitations = $room->invitations;
             $invitations[$invitationId] = new RoomInvitation($invitation->id, $invitation->recipientId, $invitation->expiresAt, true);
 
-            return $room->revise(invitations: $invitations);
+            $updated = $room->revise(invitations: $invitations);
+            if ($invitation->revoked || $room->policy->visibility === Visibility::Public) {
+                return $updated;
+            }
+            foreach ($updated->invitations as $other) {
+                if ($other->recipientId === $invitation->recipientId && !$other->revoked && $other->expiresAt > $this->clock->now()) {
+                    return $updated;
+                }
+            }
+            $suspended = $room->suspended;
+            $blocked = $this->lifecycle->suspend($updated, $invitation->recipientId);
+            if ($blocked !== []) {
+                $suspended[$invitation->recipientId] = $blocked;
+            }
+
+            return $room->revise(invitations: $invitations, suspended: $suspended);
         });
     }
 

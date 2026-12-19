@@ -22,7 +22,8 @@ final readonly class QuotaGuard
             $engine = $item->terms->spec->engineId;
             ++$total;
             $counts[$engine] = ($counts[$engine] ?? 0) + 1;
-            if ($item->status === ItemStatus::Active) {
+            // Busy items with no compatible future terms will suspend when they finish.
+            if ($item->status === ItemStatus::Active && ($item->accepting || $item->pending !== null)) {
                 ++$operating;
                 $available[$engine] = ($available[$engine] ?? 0) + 1;
             }

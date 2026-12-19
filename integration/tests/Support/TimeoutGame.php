@@ -11,11 +11,12 @@ use P5ych0\CardGames\Game\GameView;
 use P5ych0\CardGames\Game\HandlesTimeout;
 use P5ych0\CardGames\Game\HandlesCancellation;
 use P5ych0\CardGames\Game\ProvidesSettlement;
+use P5ych0\CardGames\Game\RefundableBeforePlay;
 use P5ych0\CardGames\Game\Viewer;
 use P5ych0\CardGames\Games\Holdem\HoldemGame;
 
 /** Host-supplied variant: fold the disconnected actor when the response deadline expires. */
-final readonly class TimeoutGame implements Game, HandlesTimeout, HandlesCancellation, ProvidesSettlement
+final readonly class TimeoutGame implements Game, HandlesTimeout, HandlesCancellation, ProvidesSettlement, RefundableBeforePlay
 {
     public function __construct(private HoldemGame $game)
     {
@@ -39,6 +40,11 @@ final readonly class TimeoutGame implements Game, HandlesTimeout, HandlesCancell
     public function cancel(): void
     {
         $this->game->act(new GameCommand($this->game->state['actor'], 'fold', 0));
+    }
+
+    public function canRefundOriginalContributions(): bool
+    {
+        return $this->game->canRefundOriginalContributions();
     }
 
     public function snapshot(): array

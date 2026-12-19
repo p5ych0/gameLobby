@@ -3,7 +3,7 @@ set -euo pipefail
 if [[ ${1:-} != --container ]]; then
     cd -- "$(dirname -- "$0")/.."
     mode=${1:-check}
-    [[ $mode == check || $mode == demo || $mode == coverage ]]
+    [[ $mode == check || $mode == demo || $mode == coverage || $mode == benchmark ]]
     CUID=${CUID:-$(id -u)}
     CGID=${CGID:-$(id -g)}
     INTEGRATION_RUN="$(date -u +%s)-$$-${RANDOM}"
@@ -44,6 +44,8 @@ composer check-platform-reqs
 php scripts/initialize.php
 if [[ ${2:-check} == demo ]]; then
     php examples/demo.php
+elif [[ ${2:-check} == benchmark ]]; then
+    php -d memory_limit=1536M scripts/benchmark.php
 elif [[ ${2:-check} == coverage ]]; then
     php --ri pcov
     composer check:coverage
