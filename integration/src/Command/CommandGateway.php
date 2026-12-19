@@ -26,11 +26,14 @@ final readonly class CommandGateway
             if ($saved !== null) {
                 $this->access->require($command, $actor, true);
 
+                $this->identities->requireCurrent($actor);
+
                 return $saved;
             }
             $this->access->requireExecution($command);
             $actor = $this->identities->current($verified);
             $response = $this->commands->execute($command, $actor);
+            $this->identities->requireCurrent($actor);
             $this->receipts->save($command, $actor, $response);
 
             return $response;

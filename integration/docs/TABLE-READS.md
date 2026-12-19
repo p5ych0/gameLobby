@@ -11,8 +11,9 @@ private hand. The compact projection is updated in the same SQL statement as
 the table revision. A failed session, seat or balance write rolls both back.
 
 Slot and roulette providers implement `PublicListings`. Each provider fetches
-its page in one query, decodes each matching document once within PostgreSQL
-and returns spectator fields only. A missing ID, foreign engine or inconsistent
+its page in one query using stored public columns computed on write. Public
+queries avoid fetching or decoding the private engine document. The key for
+reads, writes, locks and removal is the pair of engine and instance IDs. A missing ID, foreign engine or inconsistent
 revision fails the read. A live round exposes participant counts. The viewer's
 own participation and session ID are always null on a list.
 Individual demo instances, like card instances, restore as handles. The
@@ -24,8 +25,9 @@ The catalogue consults engine descriptors for seat and entry filters. When
 only one engine qualifies, the query can use its ordered index even without
 an explicit engine parameter. A zero seat minimum still requires seat support.
 `PgCatalogStore` applies the engine, room, profile and exclusive ID cursor
-before the limit. For card tables it can check availability, free seats and
-inclusive entry terms using a scalar lookup on the unique table key.
+before the limit. For both availability values the query considers room status,
+item admission and public engine state for cards, slots and roulette. It can
+also check free seats and inclusive entry terms on the unique card table key.
 Column statistics capture the dependence between kind, status, engine
 and profile. This helps PostgreSQL estimate the number of matching items.
 
@@ -37,16 +39,29 @@ recipient and deadlines strictly beyond the supplied clock time. This excludes
 expired invitations without a background sweep or a timestamp-dependent
 partial index. Managed room claims must be exact string IDs.
 
+Authenticated searches probe for a 257th current grant before choosing a
+plan. For sparse grants the query can start with a small array of eligible
+room IDs. For many grants it can scan ordered items and probe individual
+room grants until the page fills. Both paths recheck all applicable grants.
+The threshold only selects a plan. A change between the probe and candidate
+query cannot truncate the visible set. A large set of valid grants concentrated
+late in the requested order can still mean many index probes.
+
 The core rechecks current visibility and applies the original typed filter.
 Concurrent changes and additional provider constraints can require further
 batches. Discovery spans multiple statements. Commands recheck authority
 and revisions under locks before moving funds.
 
-## Mixed and private catalogue measurements on 19 December 2026
+## Current measurements
+
+See [catalogue measurements](CATALOG-BENCHMARK.md) for the current script,
+raw output format, concurrent client and reproduction instructions.
+
+## Earlier mixed and private catalogue measurements on 19 December 2026
 
 Run `bash scripts/check.sh catalog` from `gameLobby/integration` in the suite
 workspace. For the baseline use GameLobby `fb728c3`, CardGames `27a77c8`,
-GamePlayer `3e98a7d`, CardDeck `81a9298` and copy only this revision's
+GamePlayer `3e98a7d`, CardDeck `81a9298` and copy only GameLobby `dedd9b9`'s
 `integration/scripts/catalog.php` into that separate workspace. Both
 executions use the checkout's own schema, default PHP 8.5.11 image without
 PCOV and isolated PostgreSQL 17. Parse the two JSON lines starting with

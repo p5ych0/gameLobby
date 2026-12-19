@@ -9,6 +9,7 @@ use P5ych0\GameLobby\Access\RoomInvitation;
 use P5ych0\GameLobby\Catalog\ItemFilter;
 use P5ych0\GameLobby\Engine\AuthorizedCommand;
 use P5ych0\GameLobby\Identity\ItemId;
+use P5ych0\GameLobby\Identity\LobbyId;
 use P5ych0\GameLobby\Identity\RoomId;
 use P5ych0\GameLobby\Policy\RoomPolicy;
 use P5ych0\GameLobby\Policy\Unit;
@@ -64,6 +65,21 @@ final class AccessTest extends LobbyTestCase
         self::assertCount(0, $s->app->views->search($spectator, new ItemFilter(entryAmount: 600, entryUnit: Unit::HalfChips)));
         self::assertCount(1, $s->app->views->search($spectator, new ItemFilter(engine: 'slot', profile: 'classic')));
         self::assertCount(0, $s->app->commands->actions(new ItemId('slot'), $spectator)->actions);
+    }
+
+    public function testInactiveOwnerAndDelegateCannotCreateOrManageObjects(): void
+    {
+        $s = new LobbyScenario();
+        $s->add('table');
+        $room = $s->open();
+        $owner = AccessContext::verified($s->owner->playerId, 'owner', false);
+        $delegate = AccessContext::verified('manager', 'phone', false, ['managedRooms' => ['mixed']]);
+        $this->reject(fn (): mixed => $s->app->rooms->createLobby(new LobbyId('another'), 'Another', $owner));
+        $this->reject(fn (): mixed => $s->app->rooms->create(new RoomId('new'), $room->lobbyId, 'New', $room->policy, $owner));
+        foreach ([$owner, $delegate] as $actor) {
+            $this->reject(fn (): mixed => $s->app->rooms->pause($room->id, $room->revision, $actor));
+        }
+        self::assertSame($room->revision, $s->app->views->room($room->id, $s->owner)->revision);
     }
 
     public function testRoomAdminDoesNotImpersonateParticipants(): void

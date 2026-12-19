@@ -60,6 +60,9 @@ final class DemoContinuationTest extends IntegrationTestCase
         $this->reject(fn (): mixed => $profiles->changeStatus($s->second->player, ProfileStatus::Closed), DomainException::class);
         $profiles->changeStatus($s->second->player, ProfileStatus::Active);
         self::assertSame(1, $s->act('demo', $s->second, $finish)['engine']['data']['rounds']);
+        $this->reject(fn (): mixed => $profiles->changeStatus($s->second->player, ProfileStatus::Closed), DomainException::class);
+        $this->app->players->worker->dispatch($s->withdraw($s->second, 1500, 'withdraw-round')->id);
+        self::assertSame(0, $s->balance($s->second)->available->units);
         $profiles->changeStatus($s->second->player, ProfileStatus::Closed);
         $this->reject(fn (): array => $s->act('demo', $s->second, $start, $arguments), DomainException::class);
     }

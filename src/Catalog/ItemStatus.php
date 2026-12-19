@@ -11,4 +11,9 @@ enum ItemStatus: string
     case Suspended = 'suspended';
     case Draining = 'draining';
     case Removed = 'removed';
+
+    public function admits(RoomStatus $room, bool $accepting): bool
+    {
+        return $room === RoomStatus::Open && $this === self::Active && $accepting;
+    }
 }

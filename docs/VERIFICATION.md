@@ -3,10 +3,10 @@
 - Verified through the clean-copy Docker Compose and PCOV gate. Reproduce with `bash scripts/coverage.sh`.
 - PHP 8.5.11, PHPUnit 13.5.4, PCOV 1.0.12.
 - `composer validate --strict` and `composer check:coverage` passed.
-- 70 tests / 295 assertions, 101 PHP files with zero rule violations.
+- 71 tests / 300 assertions, 101 PHP files with zero rule violations.
 - The checker rejected all 20 mutation fixtures; clean controls passed.
-- PCOV line coverage: 93.58% (787/841).
-- Local report: `coverage/run-gsv19lobby/html/index.html`.
+- PCOV line coverage: 93.74% (794/847).
+- Local report: `coverage/run-gss19lobby/html/index.html`.
 - Covered independent rooms, exact policy domains, quotas, private invitations, draining,
   deferred configuration, engine restoration, stale commands, atomic rollback, Fiber isolation and scalar-or-interval entry constraints.
 - Cross-package PostgreSQL and actual Octane HTTP tests are separate; see the verification reports in `integration/docs/VERIFICATION.md` and `/home/ck/Work/gameOctane/docs/VERIFICATION.md`.
@@ -24,3 +24,13 @@ The working tree based on `fb728c3` verifies free-seat discovery against
 provider capabilities without loading an incompatible provider. PostgreSQL
 batch sizes, query plans and median and p95 times for mixed pages and stale
 invitations are recorded in [the catalogue report](../integration/docs/TABLE-READS.md).
+
+## Admission
+
+The active-profile requirement covers owner and delegate operations.
+The same placement policy governs admission commands and visible
+acceptance. A full table may still admit readiness from an existing
+participant. The host tests cover room pauses, reopen, drained sessions
+and scoped instance IDs across three independent stores or engines.
+The integration benchmark records the cost of SQL preselection and
+streamed room decoding.

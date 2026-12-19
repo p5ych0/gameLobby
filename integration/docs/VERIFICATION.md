@@ -5,14 +5,14 @@ Verified locally on 2026-12-19 with PHP 8.5.11, PHPUnit 13.5.4, PCOV 1.0.12 and 
 | Gate | Result |
 | --- | --- |
 | Compose equivalent of `bash scripts/check.sh` | Passed |
-| Compose equivalent of `bash scripts/coverage.sh` | Passed, 145 tests / 1300 assertions |
+| Compose equivalent of `bash scripts/coverage.sh` | Passed, 172 tests / 1768 assertions |
 | Failures / errors / skipped | 0 / 0 / 0 |
-| PHP rule checker | 112 files, zero violations |
+| PHP rule checker | 121 files, zero violations |
 | Rule checker mutation controls | All 20 invalid fixtures rejected |
-| Executable line coverage | 92.19% (1074/1165), rounded from Clover |
+| Executable line coverage | 92.83% (1179/1270), rounded from Clover |
 | Compose equivalent of `bash scripts/demo.sh` | Passed |
 
-The exact final coverage report is `../coverage/run-gsv19pg/html/index.html`;
+The exact final coverage report is `../coverage/run-gss19pg/html/index.html`;
 Clover, JUnit and the text report are in that directory. Coverage includes only this
 application's source. Separate race-child process coverage is not merged; standalone
 GamePlayer, GameLobby and CardGames sources have their own reports.
@@ -101,3 +101,23 @@ extensions.
   readiness and start availability across the hosted views.
 - [Catalogue reads](TABLE-READS.md) include a single-instance read,
   spectator-only batches, engine capabilities and private grant filtering.
+
+## Stability regressions
+
+The original 145-test suite plus the eight supplied cases produced one
+duplicate-key error and six failures on the baseline. Only the 121-byte
+control passed among the new cases. The final suite includes all eight
+cases. The provider tests also exercise top-ups, a sustained simulated
+outage and a race between different terminal replies.
+
+Ownership tests cover room creation against closure, remaining tables,
+delegated management, a distinct house treasury and unfinished rounds.
+House funding affects start eligibility. The command checks again with
+the treasury locked. Paused room tests compare actions and actual command
+rejection across card profiles while preserving leave and active play.
+Work schedule tests exercise locked selectors, a batch with 65 eligible rows,
+bounded retries, obsolete lease tokens and an invitation expiring during
+acknowledgement. The Octane probes measure unattended execution separately.
+
+See [catalogue measurements](CATALOG-BENCHMARK.md) for mixed and sparse
+results, concurrent availability changes and limitations.

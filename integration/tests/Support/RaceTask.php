@@ -33,9 +33,13 @@ final readonly class RaceTask
     {
         $actor = new PlayerContext(new PlayerId($data['player'] ?? '1001'), $data['controller'] ?? 'device-one');
         match ($data['kind']) {
+            'create-room' => (new Scenario($this->app))->room($data['room']),
             'status' => $this->app->players->profiles->changeStatus($actor->player, ProfileStatus::from($data['status'])),
             'activate-reserve' => $this->app->players->reserves->activate(PlayRequest::fromArray($data['request']), $data['matchId']),
             'confirm-top-up' => $this->confirm($data),
+            'top-up' => $this->app->players->funds->topUp(TransferRequest::fromArray($data['request']), $this->app->players->provider),
+            'dispatch' => $this->app->players->worker->dispatch(new OperationId($data['id'])),
+            'resolve' => $this->app->players->provider->resolve(new OperationId($data['id']), TransferStatus::from($data['status'])),
             'compensate' => (new MoneyBook($this->app->players->store))->compensate(
                 new OperationId($data['original']), new OperationId($data['id']), $this->app->clock->now()),
             'command' => $this->app->commands->execute($actor, (new CommandData())->decode($data['command'])),

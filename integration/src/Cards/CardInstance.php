@@ -10,6 +10,7 @@ use P5ych0\CardGames\Table\TableActor;
 use P5ych0\CardGames\Table\TableCommand;
 use P5ych0\CardGames\Table\TableOperation;
 use P5ych0\CardGames\Table\TableStatus;
+use P5ych0\CardGames\Table\TableView;
 use P5ych0\GameLobby\Access\AccessContext;
 use P5ych0\GameLobby\Catalog\Room;
 use P5ych0\GameLobby\Engine\ActionList;
@@ -34,12 +35,19 @@ final readonly class CardInstance implements EngineInstance, SessionAccess
     public function summary(AccessContext $viewer): ItemView
     {
         $table = $this->runtime->store->find($this->id->value);
-        $seat = $table->seat($viewer->playerId);
-        if (!$viewer->profileActive || ($seat !== null && $seat->controllerId !== $viewer->controllerId)) {
-            return $this->runtime->views->from($this->runtime->view($table, TableActor::system()));
+        $view = $this->view($table, $viewer);
+
+        return $this->runtime->views->from($view, $this->actions($table, $viewer, $view));
+    }
+
+    private function view(Table $table, AccessContext $actor): TableView
+    {
+        $seat = $table->seat($actor->playerId);
+        if (!$actor->profileActive || ($seat !== null && $seat->controllerId !== $actor->controllerId)) {
+            return $this->runtime->view($table, TableActor::system());
         }
 
-        return $this->runtime->views->from($this->runtime->view($table, $this->runtime->actors->from($viewer)));
+        return $this->runtime->view($table, $this->runtime->actors->from($actor));
     }
 
     public function participation(AccessContext $actor): ?Participation
@@ -73,7 +81,7 @@ final readonly class CardInstance implements EngineInstance, SessionAccess
         return $this->actions($this->runtime->store->find($this->id->value), $actor);
     }
 
-    private function actions(Table $table, AccessContext $actor): ActionList
+    private function actions(Table $table, AccessContext $actor, ?TableView $view = null): ActionList
     {
         if (!$actor->profileActive) {
             return new ActionList();
@@ -82,7 +90,7 @@ final readonly class CardInstance implements EngineInstance, SessionAccess
         if ($seat !== null && $seat->controllerId !== $actor->controllerId) {
             return new ActionList(new EngineAction('reconnect', 'Take control on this authenticated device', ActionPurpose::Play));
         }
-        $view = $this->runtime->view($table, $this->runtime->actors->from($actor));
+        $view ??= $this->view($table, $actor);
 
         return (new CardActions())->from($view, $actor->playerId);
     }
@@ -113,7 +121,7 @@ final readonly class CardInstance implements EngineInstance, SessionAccess
             $this->recordMatch($before);
         }
 
-        return new CommandResult($this->runtime->views->from($view));
+        return new CommandResult($this->runtime->views->from($view, (new CardActions())->from($view, $command->actor->playerId)));
     }
 
     private function recordMatch(Table $before): void

@@ -74,7 +74,7 @@ final readonly class CatalogViews
 
     private function placement(Room $room, RoomItem $item, ItemView $engine): PlacementView
     {
-        $accepting = $room->status === RoomStatus::Open && $item->status === ItemStatus::Active && $item->accepting && $engine->accepting;
+        $accepting = $item->status->admits($room->status, $item->accepting) && $engine->accepting;
 
         return new PlacementView($item->id, $room->id, $item->revision, $item->status, $accepting, $item->terms->spec, $engine);
     }

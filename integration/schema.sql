@@ -31,6 +31,7 @@ CREATE INDEX public_rooms ON catalog_records (id COLLATE "C") WHERE kind = 'room
 CREATE INDEX owned_rooms ON catalog_records (room_owner, id COLLATE "C") WHERE kind = 'room';
 -- A profile implies an engine and kind. Independent estimates can hide the early-stop plan.
 CREATE STATISTICS catalogue_filters (mcv, dependencies) ON kind, status, engine_id, profile_id FROM catalog_records;
+CREATE STATISTICS room_visibility (mcv, dependencies) ON kind, room_public, status FROM catalog_records;
 
 -- A guest can have many obsolete invitations. Keep the last unrevoked deadline
 -- per room and recipient so an index range excludes every expired grant.
@@ -110,12 +111,16 @@ CREATE INDEX active_reserves ON player_records (engine_id, match_id, participati
 CREATE INDEX active_player_reserves ON player_records (player_id) WHERE kind = 'reserve' AND state = 'active';
 CREATE INDEX unfinished_games ON player_history (player_id, occurred_at, sequence_no)
     WHERE kind = 'game' AND event_type = 'started';
+CREATE INDEX owner_accounts ON player_records (player_id) WHERE kind = 'account';
+CREATE INDEX pending_player_transfers ON player_records (player_id) WHERE kind = 'transfer' AND state = 'pending';
 CREATE INDEX pending_transfers ON player_records
     ((greatest((document::json->>'due_at')::bigint, (document::json->>'lease_until')::bigint)), id COLLATE "C")
     WHERE kind = 'outbox' AND (document::json->>'complete')::boolean = false;
 
 CREATE TABLE game_tables (
     id text PRIMARY KEY,
+    owner_id text NOT NULL,
+    bank_id text,
     revision bigint NOT NULL CHECK (revision >= 0),
     status text NOT NULL,
     match_id text,
@@ -123,6 +128,8 @@ CREATE TABLE game_tables (
     listing jsonb NOT NULL,
     document text NOT NULL
 );
+CREATE INDEX live_tables_by_owner ON game_tables (owner_id) WHERE status <> 'closed';
+CREATE INDEX live_tables_by_bank ON game_tables (bank_id) WHERE bank_id IS NOT NULL AND status <> 'closed';
 CREATE TABLE game_sessions (
     id text PRIMARY KEY,
     table_id text NOT NULL REFERENCES game_tables(id),
@@ -139,6 +146,7 @@ CREATE TABLE table_seats (
     PRIMARY KEY (table_id, seat_number),
     UNIQUE (table_id, player_id)
 );
+CREATE INDEX occupied_seats_by_player ON table_seats (player_id);
 CREATE TABLE command_receipts (
     actor_id text NOT NULL,
     target_id text NOT NULL,
@@ -158,12 +166,27 @@ CREATE TABLE settlement_jobs (
     complete boolean NOT NULL DEFAULT false
 );
 CREATE INDEX pending_settlements ON settlement_jobs (match_id) WHERE NOT complete;
+-- Compute spectator fields on writes so listings never have to read a private document.
+CREATE FUNCTION participant_count(members jsonb) RETURNS bigint LANGUAGE sql IMMUTABLE STRICT AS $$
+    SELECT CASE WHEN jsonb_typeof(members) = 'array' THEN jsonb_array_length(members)
+        ELSE (SELECT count(*) FROM jsonb_object_keys(members)) END
+$$;
+
 CREATE TABLE demo_engines (
-    id text PRIMARY KEY,
+    id text NOT NULL,
     engine_id text NOT NULL,
     active_player text,
     revision bigint NOT NULL CHECK (revision >= 0),
-    document text NOT NULL
+    document text NOT NULL,
+    source_engine text GENERATED ALWAYS AS (document::jsonb #>> '{spec,spec,engine}') STORED,
+    source_revision bigint GENERATED ALWAYS AS ((document::jsonb->>'revision')::bigint) STORED,
+    busy boolean GENERATED ALWAYS AS ((document::jsonb->>'busy')::boolean) STORED,
+    closed boolean GENERATED ALWAYS AS ((document::jsonb->>'closed')::boolean) STORED,
+    rounds bigint GENERATED ALWAYS AS ((document::jsonb->>'rounds')::bigint) STORED,
+    invalidations bigint GENERATED ALWAYS AS ((document::jsonb->>'consentInvalidations')::bigint) STORED,
+    pockets integer GENERATED ALWAYS AS ((document::jsonb #>> '{spec,spec,fields,pockets}')::integer) STORED,
+    participants bigint GENERATED ALWAYS AS (participant_count(document::jsonb->'members')) STORED,
+    PRIMARY KEY (engine_id, id)
 );
 CREATE INDEX active_demo_rounds ON demo_engines (active_player) WHERE active_player IS NOT NULL;
 CREATE TABLE provider_remote (
@@ -178,3 +201,91 @@ CREATE TABLE controller_grants (
     controller_id text NOT NULL,
     PRIMARY KEY (target_id, player_id)
 );
+
+-- A disposable host projection. Business records remain authoritative.
+CREATE TABLE work_schedule (
+    kind text NOT NULL CHECK (kind IN ('maintenance', 'settlement', 'transfer')),
+    subject text NOT NULL,
+    ready_at bigint NOT NULL,
+    deadline bigint,
+    lease text,
+    failures integer NOT NULL DEFAULT 0,
+    PRIMARY KEY (kind, subject)
+);
+CREATE INDEX ready_work ON work_schedule (kind, ready_at, subject);
+
+CREATE FUNCTION work_time() RETURNS bigint LANGUAGE sql STABLE AS $$
+    SELECT floor(extract(epoch FROM statement_timestamp()))::bigint
+$$;
+
+-- Spread periodic safety checks across the hour. Do not postpone an earlier event.
+CREATE FUNCTION maintenance_time(target text, deadline bigint, checked_at bigint) RETURNS bigint LANGUAGE sql STABLE AS $$
+    SELECT least(deadline, work_time() + 1800 + abs(hashtext(target)::bigint) % 1800,
+        (SELECT min(g.expires_at) FROM table_seats s
+         JOIN catalog_records i ON i.kind = 'item' AND i.engine_id = 'cards' AND i.instance_id = s.table_id
+         JOIN room_grants g ON g.room_id = i.room_id AND g.recipient = s.player_id
+         WHERE s.table_id = target AND (checked_at IS NULL OR g.expires_at > checked_at)))
+$$;
+
+CREATE FUNCTION wake_actor() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    actor text;
+BEGIN
+    IF TG_TABLE_NAME = 'host_claims' THEN
+        actor := COALESCE(NEW.player_id, OLD.player_id);
+    ELSE
+        actor := NEW.id;
+    END IF;
+    UPDATE work_schedule SET ready_at = least(ready_at, work_time()), lease = NULL
+    WHERE kind = 'maintenance' AND subject IN (SELECT table_id FROM table_seats WHERE player_id = actor);
+    RETURN NULL;
+END;
+$$;
+CREATE TRIGGER wake_profile AFTER UPDATE OF document ON player_records
+    FOR EACH ROW WHEN (NEW.kind = 'profile' AND OLD.document::json->>'status' IS DISTINCT FROM NEW.document::json->>'status')
+    EXECUTE FUNCTION wake_actor();
+CREATE TRIGGER wake_claims AFTER INSERT OR UPDATE OR DELETE ON host_claims
+    FOR EACH ROW EXECUTE FUNCTION wake_actor();
+
+CREATE FUNCTION wake_room() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    UPDATE work_schedule SET ready_at = least(ready_at, work_time()), lease = NULL
+    WHERE kind = 'maintenance' AND subject IN (
+        SELECT instance_id FROM catalog_records WHERE kind = 'item' AND room_id = NEW.id AND engine_id = 'cards'
+    );
+    RETURN NULL;
+END;
+$$;
+CREATE TRIGGER wake_admission AFTER UPDATE OF document ON catalog_records
+    FOR EACH ROW WHEN (NEW.kind = 'room' AND (NEW.room_public IS DISTINCT FROM OLD.room_public OR
+        NEW.document::json->>'invitations' IS DISTINCT FROM OLD.document::json->>'invitations'))
+    EXECUTE FUNCTION wake_room();
+
+CREATE FUNCTION schedule_finance() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    target text;
+    done boolean;
+    due bigint;
+BEGIN
+    IF TG_ARGV[0] = 'transfer' THEN
+        target := NEW.id;
+        done := (NEW.document::json->>'complete')::boolean;
+        due := greatest((NEW.document::json->>'due_at')::bigint, (NEW.document::json->>'lease_until')::bigint);
+    ELSE
+        target := NEW.match_id;
+        done := NEW.complete;
+        due := work_time();
+    END IF;
+    IF done THEN
+        DELETE FROM work_schedule WHERE kind = TG_ARGV[0] AND subject = target;
+    ELSE
+        INSERT INTO work_schedule(kind, subject, ready_at) VALUES (TG_ARGV[0], target, due)
+        ON CONFLICT (kind, subject) DO UPDATE SET ready_at = EXCLUDED.ready_at, lease = NULL, failures = 0;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+CREATE TRIGGER schedule_outbox AFTER INSERT OR UPDATE OF document ON player_records
+    FOR EACH ROW WHEN (NEW.kind = 'outbox') EXECUTE FUNCTION schedule_finance('transfer');
+CREATE TRIGGER schedule_payout AFTER INSERT OR UPDATE OF complete ON settlement_jobs
+    FOR EACH ROW EXECUTE FUNCTION schedule_finance('settlement');

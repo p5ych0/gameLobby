@@ -83,7 +83,12 @@ final class ProfileRoundTripTest extends IntegrationTestCase
         $runtime = $this->app->cards->runtime;
         $item = $this->app->lobby->views->item($id, $actor)->engine;
         $view = $runtime->tables->view($item->id->value, $runtime->actors->from($actor));
-        self::assertArrayHasKey($action, $this->app->lobby->commands->actions($id, $actor)->actions);
+        $actions = $this->app->lobby->commands->actions($id, $actor)->actions;
+        self::assertSame(array_keys($actions), $item->data['actions']);
+        self::assertArrayHasKey($action, $actions);
+        if ($action === 'ready') {
+            self::assertFalse($item->accepting);
+        }
         if ($action === 'act') {
             self::assertNotEmpty($view->game->actions);
             self::assertSame($view->toArray()['game']['actions'], $item->data['game']['actions']);

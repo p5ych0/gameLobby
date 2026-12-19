@@ -4,18 +4,22 @@ declare(strict_types=1);
 
 namespace P5ych0\GameIntegration\Storage;
 
+use DomainException;
 use P5ych0\GameLobby\Access\RoomAudience;
 use P5ych0\GameLobby\Catalog\ItemFilter;
 use P5ych0\GameLobby\Identity\ItemId;
 use P5ych0\GameLobby\Identity\LobbyId;
 use P5ych0\GameLobby\Identity\RoomId;
-use DomainException;
 use P5ych0\GameLobby\Storage\CatalogStore;
 use P5ych0\GameLobby\Storage\RecordKind;
 use P5ych0\GameLobby\Support\ScalarData;
+use PDO;
 
 final readonly class PgCatalogStore implements CatalogStore
 {
+    // Probe a bounded prefix before choosing the ordered dense-grant query.
+    private const int SPARSE_GRANT_LIMIT = 256;
+
     private Sql $sql;
 
     public function __construct(private PgUnit $unit)
@@ -56,14 +60,17 @@ final readonly class PgCatalogStore implements CatalogStore
         return $this->select($where, ["document::json->>'lobby'" => $lobby?->value], $after?->value, $limit, $parameters);
     }
 
-    public function roomsById(array $ids): array
+    public function roomsById(array $ids): iterable
     {
         if ($ids === []) {
-            return [];
+            return;
         }
         $placeholders = implode(',', array_fill(0, count($ids), '?'));
 
-        return $this->documents("SELECT id, document FROM catalog_records WHERE kind = 'room' AND id IN ($placeholders)", $ids);
+        $statement = $this->sql->execute("SELECT id, document FROM catalog_records WHERE kind = 'room' AND id IN ($placeholders)", $ids);
+        while (($row = $statement->fetch(PDO::FETCH_ASSOC)) !== false) {
+            yield $row['id'] => json_decode($row['document'], true, 64, JSON_THROW_ON_ERROR);
+        }
     }
 
     public function items(ItemFilter $filter, ?ItemId $after, ?int $limit, ?RoomAudience $audience = null): array
@@ -74,7 +81,10 @@ final readonly class PgCatalogStore implements CatalogStore
             $where .= " AND status <> 'removed'";
             if ($audience !== null) {
                 $where .= " AND room_id IN (SELECT id FROM catalog_records WHERE kind = 'room' AND "
-                    .$this->visibility($audience, $parameters).')';
+                    .$this->visibility($audience, $parameters).($filter->available === true ? " AND status = 'open'" : '').')';
+            }
+            if ($filter->available !== null) {
+                $where .= $this->availability($filter, $audience !== null && $filter->available);
             }
             $where .= $this->cardCriteria($filter, $parameters);
         }
@@ -95,11 +105,48 @@ final readonly class PgCatalogStore implements CatalogStore
             $conditions[] = 'id = ANY(ARRAY(SELECT json_array_elements_text(?::json)))';
             $parameters[] = json_encode($audience->managedRooms, JSON_THROW_ON_ERROR);
         }
-        $conditions[] = 'id = ANY(ARRAY(SELECT room_id FROM room_grants WHERE recipient = ? AND expires_at > ?))';
+        $many = $this->sql->one('SELECT 1 FROM room_grants WHERE recipient = ? AND expires_at > ? ORDER BY expires_at OFFSET ? LIMIT 1',
+            [$audience->playerId, $audience->now, self::SPARSE_GRANT_LIMIT]);
+        // Both branches check the complete set of current grants, even if it changed after the probe.
+        $conditions[] = $many === null
+            ? 'id = ANY(ARRAY(SELECT room_id FROM room_grants WHERE recipient = ? AND expires_at > ?))'
+            : 'EXISTS (SELECT 1 FROM room_grants g WHERE g.room_id = catalog_records.id AND g.recipient = ? AND g.expires_at > ? OFFSET 0)';
         $parameters[] = $audience->playerId;
         $parameters[] = $audience->now;
 
         return '('.implode(' OR ', $conditions).')';
+    }
+
+    /** Match placement rules for known public projections. Other engines retain the core filter. */
+    private function availability(ItemFilter $filter, bool $openRoomsOnly): string
+    {
+        $cards = "(SELECT (t.listing->>'accepting')::boolean FROM game_tables t
+            WHERE t.id = catalog_records.instance_id AND t.id = t.listing->>'id'
+            AND t.revision = (t.listing->>'revision')::bigint AND t.status = t.listing #>> '{data,status}')";
+        $demo = '(SELECT NOT d.closed AND NOT d.busy FROM demo_engines d
+            WHERE d.engine_id = catalog_records.engine_id AND d.id = catalog_records.instance_id
+            AND d.source_engine = d.engine_id AND d.source_revision = d.revision)';
+        $engine = match ($filter->engine) {
+            'cards' => $cards,
+            'slot', 'roulette' => $demo,
+            null => "CASE engine_id WHEN 'cards' THEN $cards ELSE $demo END",
+            default => null,
+        };
+        if ($engine === null) {
+            return '';
+        }
+        // Scalar lookups preserve early stopping when only a few ordered items are needed.
+        $accepting = "status = 'active' AND accepting AND $engine";
+        if (!$openRoomsOnly) {
+            $accepting .= " AND (SELECT r.status = 'open' FROM catalog_records r
+                WHERE r.kind = 'room' AND r.id = catalog_records.room_id)";
+        }
+        $other = $filter->engine === null ? "engine_id NOT IN ('cards', 'slot', 'roulette') OR " : '';
+
+        // Keep an unknown result in the batch so listing validation reports a missing or stale projection.
+        $reject = $filter->available ? 'FALSE' : 'TRUE';
+
+        return " AND ($other($accepting) IS NOT $reject)";
     }
 
     /** Only CardView guarantees an integer entry interval. Other providers retain their own domain checks. */
@@ -109,12 +156,6 @@ final readonly class PgCatalogStore implements CatalogStore
             return '';
         }
         $criteria = [];
-        if ($filter->available !== null) {
-            $criteria[] = ($filter->available ? '' : 'NOT ')."(catalog_records.status = 'active'
-                AND catalog_records.accepting AND (t.listing->>'accepting')::boolean
-                AND EXISTS (SELECT 1 FROM catalog_records r WHERE r.kind = 'room'
-                    AND r.id = catalog_records.room_id AND r.status = 'open'))";
-        }
         if ($filter->freeSeats !== null) {
             $criteria[] = "(t.listing->>'freeSeats')::bigint >= ?";
             $parameters[] = $filter->freeSeats;
@@ -184,6 +225,9 @@ final readonly class PgCatalogStore implements CatalogStore
     public function insert(RecordKind $kind, string $id, array $data): void
     {
         $this->unit->requireWrite();
+        if ($kind === RecordKind::Lobby || $kind === RecordKind::Room) {
+            (new PgPlayerStore($this->unit))->requireActiveOwner($data['owner']);
+        }
         $this->sql->execute('INSERT INTO catalog_records (kind, id, revision, room_id, engine_id, instance_id, document)
             VALUES (?, ?, ?, ?, ?, ?, ?)', [$kind->value, $id, $data['revision'] ?? 0,
             $data['room'] ?? null, $data['engine'] ?? null, $data['instance'] ?? null, json_encode(ScalarData::copy($data), JSON_THROW_ON_ERROR)]);

@@ -25,6 +25,8 @@ final class ProviderRecoveryTest extends IntegrationTestCase
         $s = new Scenario($broken);
         $request = $s->withdraw($s->first, 100, 'unknown-outcome');
         self::assertSame(TransferStatus::Pending, $broken->players->worker->dispatch($request->id)->status);
+        $expected = $mode === ProviderMode::Unavailable ? 'provider-unavailable' : 'provider-outcome-unknown';
+        self::assertSame([$expected], array_column($broken->players->store->scan(RecordKind::Reconciliation), 'event'));
         self::assertSame(200, $s->balance($s->first)->reservedForWithdrawal->units);
         $recovered = new Application((new Connection())->open(), new Clock(2000000031));
         self::assertSame(TransferStatus::Succeeded, $recovered->players->worker->dispatch($request->id)->status);
@@ -38,6 +40,39 @@ final class ProviderRecoveryTest extends IntegrationTestCase
     public static function unknownOutcomes(): array
     {
         return [[ProviderMode::Unavailable], [ProviderMode::TimeoutAfterSuccess]];
+    }
+
+    public function testLongOutageBacksOffAcrossRestartsAndRecoversOnce(): void
+    {
+        $s = $this->scenario;
+        $s->player($s->first, 'Ada', 1500);
+        $request = $s->withdraw($s->first, 100, str_repeat('Ж', 64));
+        $now = $this->app->clock->now();
+        foreach ([30, 30, 60, 120, 240, 480, 900, 900, 900] as $index => $delay) {
+            $failed = new Application((new Connection())->open(), new Clock($now), providerMode: ProviderMode::Unavailable);
+            for ($i = 0; $i < 2; ++$i) {
+                self::assertSame(TransferStatus::Pending, $failed->players->worker->dispatch($request->id)->status);
+            }
+            $row = $failed->players->store->read(RecordKind::Outbox, $request->id->value);
+            self::assertSame($index + 1, $row['attempts']);
+            self::assertSame($now + $delay, $row['due_at']);
+            self::assertSame(200, $s->balance($s->first)->reservedForWithdrawal->units);
+            $now += $delay;
+        }
+        self::assertSame(1, $this->countRemote());
+        $recovered = new Application((new Connection())->open(), new Clock($now));
+        for ($i = 0; $i < 2; ++$i) {
+            self::assertSame(TransferStatus::Succeeded, $recovered->players->worker->dispatch($request->id)->status);
+        }
+        self::assertSame(2, $this->countRemote());
+        self::assertSame(0, $s->balance($s->first)->reservedForWithdrawal->units);
+        self::assertSame(2800, $s->balance($s->first)->available->units);
+        (new LedgerAudit($recovered->players->store))->verify();
+    }
+
+    private function countRemote(): int
+    {
+        return (int) $this->app->unit->connection()->query('SELECT count(*) FROM provider_remote')->fetchColumn();
     }
 
     public function testExplicitRefusalReleasesTheWithdrawalHold(): void

@@ -34,8 +34,9 @@ final readonly class CardServices
         $this->funding = new CardFunding($players->store, $clock);
         $policy = new ProfilePolicy($players->profiles, $players->access, $rules);
         $locks = new CardLocks($players->store);
-        $roster = new RosterAccess($store, $players->access, $clock, $locks);
-        $tables = new TableService($store, $tableRules, $clock, reservations: $this->funding, policy: $policy, canStart: $roster->canStart(...));
+        $roster = new RosterAccess($store, $players->access, $clock, $locks, $this->funding);
+        $tables = new TableService($store, $tableRules, $clock, reservations: $this->funding, policy: $policy,
+            canStart: $roster->canStart(...), canPrepare: $roster->canPrepare(...));
         $this->runtime = new CardRuntime($unit, $tables, $store, new CardConfiguration($schema, $tableRules),
             new CardActor($players->profiles), $locks, new CardHistory($players->store), new SettlementJobs($unit),
             $roster, $clock);

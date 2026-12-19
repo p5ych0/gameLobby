@@ -133,10 +133,18 @@ final class MixedListingQueriesTest extends IntegrationTestCase
         $pdo = $this->app->unit->connection();
         $pdo->exec("UPDATE demo_engines SET engine_id = 'slot' WHERE id = 'table-wheel'");
         $this->reject(fn (): array => $this->read(new ItemFilter(engine: 'roulette'), 1), DomainException::class);
+        foreach ([true, false] as $available) {
+            $filter = new ItemFilter(engine: 'roulette', available: $available);
+            $this->reject(fn (): array => $this->read($filter, 1), DomainException::class);
+        }
         $this->reject(fn (): PlacementView => $this->app->lobby->views->item(new ItemId('wheel'), AccessContext::spectator()),
             DomainException::class);
         $pdo->exec("UPDATE demo_engines SET engine_id = 'roulette', revision = revision + 1 WHERE id = 'table-wheel'");
         $this->reject(fn (): array => $this->read(new ItemFilter(engine: 'roulette'), 1), DomainException::class);
+        foreach ([true, false] as $available) {
+            $filter = new ItemFilter(engine: 'roulette', available: $available);
+            $this->reject(fn (): array => $this->read($filter, 1), DomainException::class);
+        }
         $this->reject(fn (): PlacementView => $this->app->lobby->views->item(new ItemId('wheel'), AccessContext::spectator()),
             DomainException::class);
     }

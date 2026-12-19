@@ -56,7 +56,7 @@ final readonly class RoomAccess
 
     public function requireManager(Room $room, AccessContext $actor): void
     {
-        if (!$actor->manages($room->ownerId, $room->id->value)) {
+        if (!$actor->profileActive || !$actor->manages($room->ownerId, $room->id->value)) {
             throw new DomainException('Room management requires explicit authority.');
         }
     }

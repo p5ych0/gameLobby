@@ -96,7 +96,7 @@ final readonly class ItemCommands
     private function requireAction(Room $room, RoomItem $item, EngineAction $action, AccessContext $actor): void
     {
         if ($item->status === ItemStatus::Removed || ($action->purpose->admission()
-            && ($room->status !== RoomStatus::Open || $item->status !== ItemStatus::Active || !$item->accepting))) {
+            && !$item->status->admits($room->status, $item->accepting))) {
             throw new PolicyViolation('admission_closed', 'action');
         }
         $this->rules->check($item->terms->requirements, new RuleContext($action->purpose->stage(), $actor, $item->terms->spec));

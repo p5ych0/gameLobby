@@ -123,7 +123,9 @@ An ongoing match can allow personal continuation without making the room
 discoverable. Internal quota and lifecycle reads remain unfiltered.
 
 `CatalogStore` supplies ordered candidate reads, bulk room lookup and grouped
-counts. An engine can implement `PublicListings` for batched public summaries.
+counts. `roomsById` supplies an iterable keyed by room ID so SQL adapters can
+stream one decoded room at a time during hydration.
+An engine can implement `PublicListings` for batched public summaries.
 The fallback uses a spectator view. A free-seat filter (even zero) requires
 the provider's `seats` capability. An entry filter requires `entryAmount`.
 When one registered engine can match, discovery narrows the candidate
@@ -141,12 +143,23 @@ not a client-supplied class name. Describe profiles with typed `FieldDefinition`
 units, shapes and explicit `EngineCapabilities`. Use `SpecValidator` for the common
 intersection, then check additional engine-specific constraints in the provider.
 Creation and restoration must return independent instances with durable identity.
+Use the pair `(engineId, instanceId)` for placement uniqueness, storage, locks,
+updates and removal. Two engines can share a local instance ID. An item ID
+identifies the placement, including its engine, within the catalogue.
 
 Advertise actions with `ActionPurpose` so admission, preparation, gameplay and exit
 remain distinguishable without catalogue branches for game names. `configure` and
 `invalidateWaitingConsent` apply only to an idle engine. `requestClose` must keep active
 play and settlement recoverable, returning `closed=true` only when no funds or game
 remain unsettled.
+
+Only active owners and authorized active managers can change a room.
+`ItemStatus::admits` combines the room state, current placement state and
+placement admission flag. It applies to Enter, Prepare and Start. Capacity
+belongs to the engine. A full table can offer Prepare while the placement
+reports no available seat. Pausing a room leaves legitimate exit and play
+actions available. The command transaction repeats authorization under
+the room and placement locks.
 
 Implement `Rule` for an extra typed requirement, select its property or player scope,
 and register it in `RuleRegistry`. The tested `ClubMembershipRule` demonstrates a

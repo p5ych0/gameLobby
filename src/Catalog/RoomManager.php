@@ -31,6 +31,9 @@ final readonly class RoomManager
     public function createLobby(LobbyId $id, string $name, AccessContext $actor): Lobby
     {
         return $this->repository->store->transaction()->run(function () use ($id, $name, $actor): Lobby {
+            if (!$actor->profileActive) {
+                throw new DomainException('Only an active profile can own a lobby.');
+            }
             $lobby = new Lobby($id, $actor->requirePlayer(), $name);
             $this->repository->store->insert(RecordKind::Lobby, $id->value, $lobby->toArray());
 
@@ -45,7 +48,7 @@ final readonly class RoomManager
         return $this->repository->store->transaction()->run(function () use ($id, $lobbyId, $name, $policy, $actor): RoomView {
             $this->repository->store->lock(RecordKind::Lobby, $lobbyId->value);
             $lobby = $this->repository->lobby($lobbyId);
-            if ($lobby->ownerId !== $actor->requirePlayer()) {
+            if (!$actor->profileActive || $lobby->ownerId !== $actor->requirePlayer()) {
                 throw new DomainException('Only the lobby owner can create a room.');
             }
             $room = new Room($id, $lobbyId, $actor->playerId, $name, $policy);

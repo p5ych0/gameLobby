@@ -11,6 +11,7 @@ use P5ych0\GameIntegration\Tests\Support\DatabaseDigest;
 use P5ych0\GameIntegration\Tests\Support\RaceRunner;
 use P5ych0\GameIntegration\Tests\Support\RaceTestCase;
 use P5ych0\GameLobby\Identity\ItemId;
+use P5ych0\GameLobby\Identity\RoomId;
 use P5ych0\GameLobby\Policy\PolicyViolation;
 use P5ych0\GameLobby\Storage\CatalogRepository;
 use P5ych0\GamePlayer\Funds\LedgerAudit;
@@ -38,7 +39,12 @@ final class ProfileLifecycleTest extends RaceTestCase
         $this->table();
         $this->ready();
         $s = $this->scenario;
-        $this->app->players->profiles->changeStatus($s->second->player, $status);
+        $profiles = $this->app->players->profiles;
+        if ($status === ProfileStatus::Closed) {
+            $this->reject(fn (): mixed => $profiles->changeStatus($s->second->player, $status), DomainException::class);
+            self::assertSame(1200, $s->balance($s->second)->reservedForPlay->units);
+        }
+        $profiles->changeStatus($s->second->player, ProfileStatus::Blocked);
         $owner = $this->app->players->access->current($s->first);
         $id = new ItemId('holdem-one');
         self::assertNotContains('start', $this->app->lobby->views->item($id, $owner)->engine->data['actions']);
@@ -49,6 +55,12 @@ final class ProfileLifecycleTest extends RaceTestCase
         self::assertSame(1, $this->countRows('table_seats'));
         self::assertSame(3000, $s->balance($s->second)->available->units);
         self::assertSame(1200, $s->balance($s->first)->reservedForPlay->units);
+        if ($status === ProfileStatus::Closed) {
+            $profiles->changeStatus($s->second->player, ProfileStatus::Active);
+            $this->app->players->worker->dispatch($s->withdraw($s->second, 1500, 'withdraw-guest')->id);
+            $profiles->changeStatus($s->second->player, $status);
+        }
+        self::assertSame($status, $profiles->get($s->second->player)->status);
         (new LedgerAudit($this->app->players->store))->verify();
     }
 
@@ -103,13 +115,19 @@ final class ProfileLifecycleTest extends RaceTestCase
         $close = ['kind' => 'status', 'status' => 'closed', 'player' => '1001'];
         $results = (new RaceRunner())->run(['kind' => 'settle', 'matchId' => $match], $close);
         self::assertTrue($results[0]['ok']);
-        self::assertContains($results[1]['type'] ?? null, [null, DomainException::class]);
-        $profiles->changeStatus($s->first->player, ProfileStatus::Closed);
-        $this->reject(fn (): mixed => $profiles->changeStatus($s->first->player, ProfileStatus::Active), DomainException::class);
+        self::assertFalse($results[1]['ok']);
+        self::assertSame(DomainException::class, $results[1]['type']);
         $this->app->settlements->run($match);
         self::assertCount(1, $this->app->players->store->scan(RecordKind::Settlement));
         self::assertSame(2990, $s->balance($s->first)->available->units);
         self::assertSame(3010, $s->balance($s->second)->available->units);
+        $profiles->changeStatus($s->first->player, ProfileStatus::Active);
+        $owner = $this->app->players->access->current($s->first);
+        $room = $this->app->lobby->views->room(new RoomId('mixed'), $owner);
+        $this->app->lobby->rooms->close($room->id, $room->revision, $owner);
+        $this->app->players->worker->dispatch($s->withdraw($s->first, 1495, 'withdraw-owner')->id);
+        $profiles->changeStatus($s->first->player, ProfileStatus::Closed);
+        $this->reject(fn (): mixed => $profiles->changeStatus($s->first->player, ProfileStatus::Active), DomainException::class);
         (new LedgerAudit($this->app->players->store))->verify();
     }
 

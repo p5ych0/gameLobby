@@ -13,9 +13,11 @@ use P5ych0\GameIntegration\Demo\Scenario;
 use P5ych0\GameIntegration\Storage\Sql;
 use P5ych0\GameIntegration\Tests\Support\DatabaseDigest;
 use P5ych0\GameIntegration\Tests\Support\IntegrationTestCase;
+use P5ych0\GameLobby\Identity\ItemId;
 use P5ych0\GamePlayer\Funds\LedgerAudit;
 use P5ych0\GamePlayer\Identity\PlayerId;
 use P5ych0\GamePlayer\Profile\PlayerContext;
+use P5ych0\GamePlayer\Profile\ProfileStatus;
 
 final class HouseBankTest extends IntegrationTestCase
 {
@@ -23,15 +25,19 @@ final class HouseBankTest extends IntegrationTestCase
     {
         yield 'missing house profile' => [false];
         yield 'underfunded house' => [true];
+        yield 'blocked house' => [true, true];
     }
 
     #[DataProvider('insufficientBanks')]
-    public function testInsufficientHouseBankCannotLeaveHalfCreatedMatch(bool $provisioned): void
+    public function testInsufficientHouseBankCannotLeaveHalfCreatedMatch(bool $provisioned, bool $blocked = false): void
     {
         $s = $this->scenario;
         $s->seed();
         if ($provisioned) {
-            $s->player($this->bank(), 'House bank', 1000);
+            $s->player($this->bank(), 'House bank', $blocked ? 5000 : 1000);
+        }
+        if ($blocked) {
+            $this->app->players->profiles->changeStatus($this->bank()->player, ProfileStatus::Blocked);
         }
         $s->add('blackjack', profile: 'blackjack', fields: ['hands' => 1, 'bankChips' => 5000]);
         $s->open();
@@ -41,6 +47,10 @@ final class HouseBankTest extends IntegrationTestCase
         $s->act('blackjack', $s->second, 'ready');
         $digest = new DatabaseDigest($this->app->unit->connection());
         $before = $digest->all();
+        $id = new ItemId('blackjack');
+        $actor = $this->app->players->access->current($s->first);
+        self::assertNotContains('start', $this->app->lobby->views->item($id, $actor)->engine->data['actions']);
+        self::assertArrayNotHasKey('start', $this->app->lobby->commands->actions($id, $actor)->actions);
         $this->reject(fn (): mixed => $s->act('blackjack', $s->first, 'start'), DomainException::class);
         self::assertSame($before, $digest->all());
         self::assertSame(2000, $s->balance($s->first)->available->units);

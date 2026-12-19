@@ -18,6 +18,9 @@ final readonly class CommandEnvelope
         public ?string $sessionId = null, #[SensitiveParameter] array $arguments = [])
     {
         new OperationId($target);
+        if ($sessionId !== null) {
+            new OperationId($sessionId);
+        }
         foreach ([$roomRevision, $itemRevision, $engineRevision] as $revision) {
             if ($revision !== null && $revision < 0) {
                 throw new InvalidArgumentException('Expected revisions cannot be negative.');

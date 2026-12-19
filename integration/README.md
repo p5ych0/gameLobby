@@ -34,9 +34,10 @@ bash scripts/check.sh catalog
 
 The `benchmark` mode measures personal balance history. The `catalog` mode
 measures mixed card, slot and roulette pages, free seats without an engine
-filter, individual engines, sparse guest access, stale invitations and
-owner access at 1,000 and 100,000 placements. Each output JSON line includes
-101 samples per case and separate query plans. See [results and query plans](docs/TABLE-READS.md).
+filter, individual engines, sparse guest access, stale and dense invitations,
+owner access, rare availability and concurrent reads during slot play.
+At 1,000, 10,000 and 100,000 placements each output JSON line includes
+101 samples per case and separate query plans. See [results and query plans](docs/CATALOG-BENCHMARK.md).
 
 Each command creates a uniquely named Compose project with temporary PostgreSQL
 storage and no published database port. It applies `schema.sql` only after proving
@@ -137,8 +138,23 @@ branches to GameLobby's core.
 Register another trusted top-up/withdrawal provider in `PlayerServices`. It must return
 fully correlated typed results and support status lookup. `DemoProvider` illustrates
 success, refusal, pending results, outages and timeouts after a durable remote effect.
+The demo uses the full operation ID as the provider reference. It is the
+provider's unique primary key and already fits the 128-byte UTF-8 limit.
+Conflicting requests with this ID fail the fingerprint check. Concurrent
+resolution updates only a pending remote result. A lost reply or outage
+keeps the withdrawal reserved until status reconciliation. The delivery
+outbox persists the next eligible time and caps failure delays at 900 seconds.
 Incoming real callbacks require signature/authenticity verification before creating
 `VerifiedProviderEvent`.
+
+The demo CHIP asset is withdrawable. Profile closure checks indexed
+pending transfers and every owner account in the profile transaction.
+Complete play, release any waiting holds and reconcile pending transfers
+before requesting closure. A positive balance, including a late credit
+or a returned withdrawal, requires an explicit payout before closure.
+The host must restore an eligible blocked profile to active for a new
+withdrawal. Repeated closure requests never transfer funds. See
+[profile recovery](docs/WAITING.md) for the additional host checks.
 
 Do not register `Application`, a live `PgUnit`, authenticated contexts or mutable game
 instances as Octane singletons. Connections and adapters are request/job scoped. The
@@ -156,12 +172,23 @@ list as soon as a seat loses access. For a changed individual buy-in interval,
 an out-of-range choice permits leaving and rejoining with a valid contribution.
 The player cannot confirm the old contribution.
 
+The hosted table projection checks room admission for `join`, `ready`,
+`unready` and `start`. The same predicate runs again during execution.
+Pausing a room suspends these actions. Leaving and completing a live match
+remain possible. Reopening recalculates the offers using current terms,
+authority and seat deadlines. The item detail serializes the hosted action
+list, including controller recovery. Public listings carry no private actions.
+See [owner and manager responsibilities](docs/WAITING.md#owner-and-manager-responsibilities)
+for profile closure and the separate treasury.
+
 ### Public reads and house funding
 
 See [catalogue queries and the Blackjack bank](docs/TABLE-READS.md) and
 [private history, reserves and outbox queries](docs/PLAYER-READS.md).
 Provision and fund `HouseAccount::forOwner($ownerId)` before a reserved
-Blackjack start. Only the host may assign this identity. Use the individual
+Blackjack start. A missing, inactive or underfunded house profile suppresses
+the start offer. The gateway rechecks the bank under the same account and
+profile locks used for activation. Only the host may assign this identity. Use the individual
 item endpoint for private views. Discovery returns a shorter public card summary.
 
 ### Participation and settlement boundaries
@@ -194,7 +221,10 @@ deadline before letting a controller take the seat. A reconnect after a waiting
 deadline returns the updated table with the seat removed. A maintenance run that
 finds no due deadline or lost access leaves both table and item revisions intact.
 Card maintenance checks the placement engine before loading a table because
-separate engines can use the same instance ID.
+separate engines can use the same instance ID. The PostgreSQL adapter keys
+slot and roulette records and transaction locks by engine and instance.
+Removing a placement closes the selected engine and preserves its record.
+An active round drains first. A card table sharing the local ID remains independent.
 
 For example, two connected players who joined at time T and confirmed their
 stakes can start at T+599 with the default hold duration. At T+600, before

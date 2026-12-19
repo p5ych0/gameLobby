@@ -44,7 +44,12 @@ final readonly class CatalogRepository
     {
         $ids = array_map(static fn (RoomItem $item): string => $item->roomId->value, $items);
 
-        return array_map(Room::fromArray(...), $this->store->roomsById(array_values(array_unique($ids))));
+        $rooms = [];
+        foreach ($this->store->roomsById(array_values(array_unique($ids))) as $id => $document) {
+            $rooms[$id] = Room::fromArray($document);
+        }
+
+        return $rooms;
     }
 
     public function items(?RoomId $room = null): array

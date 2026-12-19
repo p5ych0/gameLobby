@@ -64,15 +64,23 @@ final readonly class CatalogBenchmark
             'slot' => $this->measure($mixed, $public, new ItemFilter(engine: 'slot'), range(2, 59, 3)),
             'roulette' => $this->measure($mixed, $public, new ItemFilter(engine: 'roulette'), range(3, 60, 3)),
         ];
+        $this->skewAvailability();
+        $results['busy_slot'] = $this->measure($mixed, $public, new ItemFilter(engine: 'slot', available: false), [302], 1);
+        $results['free_wheel'] = $this->measure($mixed, $public, new ItemFilter(engine: 'roulette', available: true), [303], 1);
+        $results['mixed_busy'] = $this->measure($mixed, $public, new ItemFilter(available: false), range(3, 60, 3));
+        $results['slot_100'] = $this->measure($mixed, $public, new ItemFilter(engine: 'slot', available: true), range(2, 299, 3), 100);
+        $results['concurrent'] = $this->concurrent($mixed);
         $private = $this->seed($size, false);
         $guest = AccessContext::verified('1002', 'device-two', true);
         $stale = AccessContext::verified('1004', 'device-four', true);
+        $frequent = AccessContext::verified('1003', 'device-three', true);
         $owner = AccessContext::verified('1001', 'device-one', true);
         $filter = new ItemFilter(engine: 'cards', profile: 'holdem');
         $sparse = range(self::INTERVAL, min($size, self::INTERVAL * 20), self::INTERVAL);
         $results['guest_1'] = $this->measure($private, $guest, $filter, [self::INTERVAL], 1);
         $results['guest_20'] = $this->measure($private, $guest, $filter, $sparse);
         $results['stale_20'] = $this->measure($private, $stale, $filter, $sparse);
+        $results['valid_20'] = $this->measure($private, $frequent, $filter, range(1, 20));
         $results['owner_20'] = $this->measure($private, $owner, $filter, range(1, 20));
 
         return $results;
@@ -138,8 +146,8 @@ final readonly class CatalogBenchmark
             SELECT 'item', item, revision, room, engine, 'table-'||item,
                 (document::jsonb || jsonb_build_object('id', item, 'room', room, 'instance', 'table-'||item))::text
             FROM catalog_records JOIN ids ON id = engine WHERE kind = 'item'");
-        $this->pdo->exec("INSERT INTO game_tables(id, revision, status, listing, document)
-            SELECT 'table-'||item, revision, status, listing || jsonb_build_object('id', 'table-'||item), 'unused'
+        $this->pdo->exec("INSERT INTO game_tables(id, owner_id, revision, status, listing, document)
+            SELECT 'table-'||item, owner_id, revision, status, listing || jsonb_build_object('id', 'table-'||item), 'unused'
             FROM game_tables CROSS JOIN ids WHERE id = 'table-cards' AND engine = 'cards'");
         $this->pdo->exec("INSERT INTO demo_engines(id, engine_id, revision, document)
             SELECT 'table-'||item, engine, revision, document FROM demo_engines JOIN ids ON engine_id = engine");
@@ -148,7 +156,45 @@ final readonly class CatalogBenchmark
         $this->pdo->exec("DELETE FROM demo_engines WHERE id IN ('table-slot','table-roulette')");
     }
 
-    private function measure(Application $app, AccessContext $actor, ItemFilter $filter, array $positions, int $limit = 20): array
+    /** One busy slot and one free wheel per thousand of each engine, starting at the 101st instance. */
+    private function skewAvailability(): void
+    {
+        $this->pdo->exec("UPDATE demo_engines SET revision = revision + 1, active_player = '1002',
+            document = (document::jsonb || jsonb_build_object('busy', true, 'revision', revision + 1,
+                'members', jsonb_build_object('1002', 'device-two')))::text
+            WHERE (engine_id = 'slot' AND right(id, 6)::int % 3000 = 302)
+                OR (engine_id = 'roulette' AND right(id, 6)::int % 3000 <> 303)");
+        $this->pdo->exec('ANALYZE');
+    }
+
+    private function concurrent(Application $app): array
+    {
+        $pipes = [];
+        $writer = proc_open([PHP_BINARY, __DIR__.'/catalog-writer.php'], [['pipe', 'r'], ['pipe', 'w'], STDERR], $pipes);
+        if (!is_resource($writer)) {
+            throw new RuntimeException('Cannot start an independent writer.');
+        }
+        try {
+            fwrite($pipes[0], "start\n");
+            if (trim((string) fgets($pipes[1])) !== 'ready') {
+                throw new RuntimeException('The writer failed to update the first slot.');
+            }
+            $page = $this->measure($app, AccessContext::spectator(), new ItemFilter(engine: 'slot', available: true), [2, 5], 1, true);
+        } finally {
+            fclose($pipes[0]);
+            $updates = (int) fgets($pipes[1]);
+            fclose($pipes[1]);
+            $status = proc_close($writer);
+        }
+        if ($status !== 0 || $updates < 3 || count(array_unique(array_column($page['samples'], 'first'))) !== 2) {
+            throw new RuntimeException('The reader must observe both states during concurrent play.');
+        }
+
+        return $page + ['writes' => $updates];
+    }
+
+    private function measure(Application $app, AccessContext $actor, ItemFilter $filter, array $positions,
+        int $limit = 20, bool $concurrent = false): array
     {
         $expected = array_map(static fn (int $n): string => sprintf('i%06d', $n), $positions);
         $samples = [];
@@ -163,21 +209,37 @@ final readonly class CatalogBenchmark
             $ms = (hrtime(true) - $start) / 1e6;
             $peak = memory_get_peak_usage() - $base;
             $this->pdo->setAttribute(PDO::ATTR_STATEMENT_CLASS, [PDOStatement::class]);
-            $current = hash('sha256', json_encode($page, JSON_THROW_ON_ERROR));
-            $hash ??= $current;
-            if ($current !== $hash || array_map(static fn (PlacementView $v): string => $v->id->value, $page) !== $expected) {
-                throw new RuntimeException('Unexpected visible page.');
-            }
+            $ids = $this->checkPage($page, $expected, $concurrent, $hash);
             unset($page);
             if ($pass > 0) {
-                $samples[] = ['ms' => $ms, 'peak_bytes' => $peak, 'queries' => $counts->queries, 'rows' => $counts->rows];
+                $samples[] = ['ms' => $ms, 'peak_bytes' => $peak, 'queries' => $counts->queries,
+                    'rows' => $counts->rows, 'first' => $ids[0]];
             }
         }
         $times = array_column($samples, 'ms');
         sort($times);
 
         return ['ids' => $expected, 'hash' => $hash, 'samples' => $samples, 'median_ms' => $times[intdiv(self::PASSES, 2)],
-            'p95_ms' => $times[(int) ceil(self::PASSES * 0.95) - 1], 'plans' => $this->plans($counts)];
+            'p95_ms' => $times[(int) ceil(self::PASSES * 0.95) - 1],
+            'p99_ms' => $times[(int) ceil(self::PASSES * 0.99) - 1], 'plans' => $this->plans($counts)];
+    }
+
+    private function checkPage(array $page, array $expected, bool $concurrent, ?string &$hash): array
+    {
+        $ids = array_map(static fn (PlacementView $v): string => $v->id->value, $page);
+        if ($concurrent) {
+            if (count($ids) !== 1 || !in_array($ids[0], $expected, true) || !$page[0]->accepting || $page[0]->engine->busy) {
+                throw new RuntimeException('Concurrent listing returned an unexpected slot.');
+            }
+        } else {
+            $current = hash('sha256', json_encode($page, JSON_THROW_ON_ERROR));
+            $hash ??= $current;
+            if ($current !== $hash || $ids !== $expected) {
+                throw new RuntimeException('Unexpected visible page.');
+            }
+        }
+
+        return $ids;
     }
 
     private function plans(ReadCounts $counts): array
@@ -194,6 +256,6 @@ final readonly class CatalogBenchmark
 }
 
 $benchmark = new CatalogBenchmark((new Connection())->open());
-foreach ([1000, 100000] as $size) {
+foreach ([1000, 10000, 100000] as $size) {
     echo json_encode(['size' => $size, 'pages' => $benchmark->run($size)], JSON_THROW_ON_ERROR).PHP_EOL;
 }

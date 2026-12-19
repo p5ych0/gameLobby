@@ -45,7 +45,7 @@ final readonly class Scenario
     {
         $this->app->players->profiles->create(new PlayerProfile($actor->player, $name));
         if ($chips > 0) {
-            $request = new TransferRequest(new OperationId('initial-'.$actor->player->value), $actor->player,
+            $request = new TransferRequest(new OperationId('initial-'.hash('sha256', $actor->player->value)), $actor->player,
                 (new Assets())->whole(new AssetId('CHIP'), $chips), $this->app->players->provider->id());
             $this->app->players->funds->topUp($request, $this->app->players->provider);
             $this->app->players->worker->dispatch($request->id);

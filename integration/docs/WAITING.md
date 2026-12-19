@@ -1,12 +1,33 @@
 # Waiting seats and active participation
 
-The host schedules maintenance for occupied waiting, running and paused card
-tables, including public, score-only and practice tables with no reservation
-timer. Schedule a pass after a profile status change, a revoke, a visibility
-change and at invitation expiry. A periodic sweep
-can recover missed work. The library provides the operation. The host controls
-its cadence and the delay until an inaccessible seat is returned to the pool.
-The start check and private access checks apply immediately, even before a pass.
+## Transactional scheduling
+
+The PostgreSQL adapter records one maintenance row per occupied waiting,
+running or paused table. Seat writes project the earliest relevant reservation
+or disconnect deadline. An active match ignores waiting holds and already
+processed timeouts. The next check also considers the latest unrevoked
+invitation per seated recipient. Access changes wake affected tables in
+the same transaction as profile status, delegation, room visibility or
+invitation changes. The SQL projection only schedules a check. Under the
+domain locks the service decides which seats can stay and which game
+timeouts are legal. The command layer enforces access even before that check.
+
+The host calls `WorkSchedule::claim` outside a business transaction.
+An unchanged maintenance job calls `checked` with the wall-clock second
+sampled before checking access. An expiry crossed while publishing the
+acknowledgement stays due. Each write invalidates the prior token, so an old
+worker cannot erase a new wake-up or back off a newer attempt. Rows with
+no imminent deadline get a staggered safety check after 30 to 60 minutes.
+These checks assume the durable schedule is intact. Deleting schedule
+rows manually requires rebuilding the projection from the business data.
+
+The same baseline projects the existing settlement and transfer records
+onto the indexed schedule. Delivery leases and completion remain part of
+the player outbox. A handler needs a fresh connection per job and must
+recheck state after locking. The companion GameOctane worker is a host
+example. No scheduler runs inside any domain package.
+
+## Direct host invocation
 
 Given a request-scoped integration application and the `friends` room from
 `WaitingGuestCleanupTest`, the host can run this job after the second player's
@@ -68,8 +89,35 @@ no timeout rule, the match stays paused for review. The operator must resolve
 it through the model's rules before closing the profile.
 
 The terminal `Closed` transition refuses unfinished games, pending match
-settlement and live demo rounds. A waiting seat can be cleaned after closure.
+settlement, live demo rounds and all waiting seats. Block temporarily or
+leave voluntarily, wait for cleanup, settle pending transfers and withdraw
+any redeemable balance with explicit authorization before retrying closure.
+A refusal changes no account, ledger entry, grant or profile status.
 For the slot and roulette demonstrations, blocking hides participation and
 freezes the round. Reactivate the profile to collect or resolve it. The system
 may complete an already scheduled settlement while its owner is blocked.
 See `ProfileLifecycleTest`, `BlockedMatchRecoveryTest` and `DemoContinuationTest`.
+
+## Owner and manager responsibilities
+
+Close each owned room through the management command, including drafts
+and paused rooms. This also releases pre-game holds. Active placements
+drain under the frozen match terms. Any outstanding card table, draining
+placement or occupied seat prevents final profile closure, even with a
+zero personal balance. The same condition covers a Blackjack owner who
+is outside the playing roster. A linked treasury profile must also stay
+open while any of its Blackjack tables is live. The treasury is a separate
+identity managed by the host. Closing the personal profile never moves or
+disables treasury funds.
+
+An empty lobby is a historical namespace. After closure its owner can
+neither add rooms nor create a new lobby. Registration of a lobby, room
+or table rechecks the locked owner profile. A delegated room manager
+cannot start an owner-only game or take ownership. Their own closure
+removes their effective claims without closing the owner's room.
+The gateway checks the current profile and authority before publishing a
+command result or replaying a receipt. A failed authority check rolls back
+the whole operation.
+
+See `ClosedOwnerAdmissionTest` and `OwnershipLifecycleTest` for the
+registration race, treasury guards, rollback and restart scenarios.

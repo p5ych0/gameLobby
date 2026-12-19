@@ -27,7 +27,8 @@ interface CatalogStore
 
     public function rooms(?LobbyId $lobby, ?RoomId $after, int $limit, ?RoomAudience $audience = null): array;
 
-    public function roomsById(array $ids): array;
+    /** @return iterable<int|string, array> Keyed by room ID. */
+    public function roomsById(array $ids): iterable;
 
     public function items(ItemFilter $filter, ?ItemId $after, ?int $limit, ?RoomAudience $audience = null): array;
 

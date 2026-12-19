@@ -9,6 +9,8 @@ use P5ych0\GamePlayer\History\HistoryPage;
 use P5ych0\GamePlayer\History\HistoryQuery;
 use P5ych0\GamePlayer\Identity\ParticipationId;
 use P5ych0\GamePlayer\Identity\PlayerId;
+use P5ych0\GamePlayer\Profile\ProfileRepository;
+use P5ych0\GamePlayer\Profile\ProfileStatus;
 use P5ych0\GamePlayer\Storage\PlayerStore;
 use P5ych0\GamePlayer\Storage\RecordKind;
 use P5ych0\GamePlayer\Support\ScalarData;
@@ -91,11 +93,41 @@ final readonly class PgPlayerStore implements PlayerStore
         return $this->history->page($kind, $player, $query);
     }
 
+    /** Serialize object creation with the owner's final status transition, including absent treasury keys. */
+    public function requireActiveOwner(string $owner, ?string $bank = null): void
+    {
+        $this->lock(RecordKind::Profile, $bank === null ? [$owner] : [$owner, $bank]);
+        (new ProfileRepository($this))->get(new PlayerId($owner))->requireActive();
+        if ($bank !== null && ($this->read(RecordKind::Profile, $bank)['status'] ?? null) === ProfileStatus::Closed->value) {
+            throw new DomainException('A closed house account cannot back a new table.');
+        }
+    }
+
     public function hasActiveParticipation(PlayerId $player): bool
     {
         return $this->sql->one("SELECT 1 FROM player_records WHERE kind = 'reserve' AND state = 'active' AND player_id = ?
             UNION ALL SELECT 1 FROM player_history WHERE kind = 'game' AND event_type = 'started' AND player_id = ?
-            UNION ALL SELECT 1 FROM demo_engines WHERE active_player = ? LIMIT 1", array_fill(0, 3, $player->value)) !== null;
+            UNION ALL SELECT 1 FROM demo_engines WHERE active_player = ?
+            UNION ALL SELECT 1 FROM table_seats WHERE player_id = ?
+            UNION ALL SELECT 1 FROM game_tables WHERE owner_id = ? AND status <> 'closed'
+            UNION ALL SELECT 1 FROM game_tables WHERE bank_id = ? AND status <> 'closed'
+            UNION ALL SELECT 1 FROM catalog_records WHERE kind = 'room' AND room_owner = ? AND status <> 'closed'
+            UNION ALL SELECT 1 FROM catalog_records r JOIN catalog_records i ON i.room_id = r.id
+                WHERE r.kind = 'room' AND r.room_owner = ? AND i.kind = 'item' AND i.status = 'draining'
+            LIMIT 1", array_fill(0, 8, $player->value)) !== null;
+    }
+
+    public function hasPendingTransfer(PlayerId $player): bool
+    {
+        return $this->sql->one("SELECT 1 FROM player_records WHERE kind = 'transfer' AND player_id = ? AND state = 'pending' LIMIT 1",
+            [$player->value]) !== null;
+    }
+
+    public function accountsOf(PlayerId $player): array
+    {
+        $rows = $this->sql->rows("SELECT document FROM player_records WHERE kind = 'account' AND player_id = ?", [$player->value]);
+
+        return array_map(static fn (array $row): array => json_decode($row['document'], true, 64, JSON_THROW_ON_ERROR), $rows);
     }
 
     public function activeReserves(string $engineId, string $matchId, ?ParticipationId $participation): array

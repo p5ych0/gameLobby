@@ -32,6 +32,6 @@ final readonly class CardRuntime
     {
         (new TableAccess())->requireView($table, $actor, $this->clock->now());
 
-        return (new TableProjection($this->clock, $this->rosterAccess->canStart(...)))->view($table, $actor);
+        return (new TableProjection($this->clock, $this->rosterAccess->canStart(...), $this->rosterAccess->canPrepare(...)))->view($table, $actor);
     }
 }

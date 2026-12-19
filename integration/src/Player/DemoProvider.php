@@ -10,6 +10,7 @@ use P5ych0\GameIntegration\Storage\Connection;
 use P5ych0\GameIntegration\Storage\PgUnit;
 use P5ych0\GamePlayer\Identity\OperationId;
 use P5ych0\GamePlayer\Transfer\Direction;
+use P5ych0\GamePlayer\Transfer\ProviderUnavailable;
 use P5ych0\GamePlayer\Transfer\TopUpProvider;
 use P5ych0\GamePlayer\Transfer\TransferRequest;
 use P5ych0\GamePlayer\Transfer\TransferResult;
@@ -64,7 +65,7 @@ final readonly class DemoProvider implements TopUpProvider, WithdrawalProvider
             throw new DomainException('Remote provider I/O must happen after the caller commits.');
         }
         if ($this->mode === ProviderMode::Unavailable) {
-            throw new RuntimeException('Simulated provider transport outage.');
+            throw new ProviderUnavailable('Simulated provider transport outage.');
         }
 
         return (new Connection())->open();
@@ -78,7 +79,8 @@ final readonly class DemoProvider implements TopUpProvider, WithdrawalProvider
             ProviderMode::Refused => TransferStatus::Failed,
             default => TransferStatus::Succeeded,
         };
-        $result = new TransferResult($request, $direction, $status, 'remote-'.$request->id->value);
+        // The remote primary key already uniquely identifies this operation in the provider namespace.
+        $result = new TransferResult($request, $direction, $status, $request->id->value);
         $insert = $pdo->prepare('INSERT INTO provider_remote (operation_id, request, result) VALUES (?, ?, ?) ON CONFLICT (operation_id) DO NOTHING');
         $insert->execute([$request->id->value, $request->fingerprint($direction), (new ProviderResultCodec())->encode($result)]);
         $saved = $this->status($request->id);
@@ -99,8 +101,11 @@ final readonly class DemoProvider implements TopUpProvider, WithdrawalProvider
             throw new DomainException('Only a pending fake-provider result can resolve.');
         }
         $result = new TransferResult($saved->request, $saved->direction, $status, $saved->providerRef);
-        $query = $this->remote()->prepare('UPDATE provider_remote SET result = ? WHERE operation_id = ?');
-        $query->execute([(new ProviderResultCodec())->encode($result), $id->value]);
+        $query = $this->remote()->prepare("UPDATE provider_remote SET result = ? WHERE operation_id = ? AND result::json->>'status' = ?");
+        $query->execute([(new ProviderResultCodec())->encode($result), $id->value, TransferStatus::Pending->value]);
+        if ($query->rowCount() !== 1) {
+            throw new DomainException('The remote transfer already resolved.');
+        }
 
         return $result;
     }

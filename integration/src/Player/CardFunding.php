@@ -5,15 +5,19 @@ declare(strict_types=1);
 namespace P5ych0\GameIntegration\Player;
 
 use DomainException;
+use P5ych0\CardGames\Table\FundingAmount;
+use P5ych0\CardGames\Table\HouseAccount;
 use P5ych0\CardGames\Table\MatchContext;
-use P5ych0\GamePlayer\Storage\RecordKind;
 use P5ych0\CardGames\Table\PlayReservation;
 use P5ych0\CardGames\Table\ReservationPort;
 use P5ych0\CardGames\Table\ReservationRequest;
 use P5ych0\CardGames\Table\SettlementEntry;
 use P5ych0\CardGames\Table\SettlementPlan;
+use P5ych0\CardGames\Table\Table;
+use P5ych0\CardGames\Table\TableMode;
 use P5ych0\GameIntegration\Storage\PgPlayerStore;
 use P5ych0\GameIntegration\Storage\PgUnit;
+use P5ych0\GamePlayer\Funds\Accounts;
 use P5ych0\GamePlayer\Funds\Amount;
 use P5ych0\GamePlayer\Funds\AssetId;
 use P5ych0\GamePlayer\Funds\EngineReference;
@@ -26,7 +30,9 @@ use P5ych0\GamePlayer\Funds\Settlements;
 use P5ych0\GamePlayer\Identity\ParticipationId;
 use P5ych0\GamePlayer\Identity\PlayerId;
 use P5ych0\GamePlayer\Identity\ReservationId;
+use P5ych0\GamePlayer\Profile\ProfileStatus;
 use P5ych0\GamePlayer\Runtime\Clock;
+use P5ych0\GamePlayer\Storage\RecordKind;
 
 /** FundingAmount already uses CHIP half-units; it must never be multiplied twice. */
 final readonly class CardFunding implements ReservationPort
@@ -41,6 +47,23 @@ final readonly class CardFunding implements ReservationPort
     public function transaction(): PgUnit
     {
         return $this->store->transaction();
+    }
+
+    public function canFundHouse(Table $table): bool
+    {
+        $config = $table->config();
+        if ($config->profile !== 'blackjack' || $config->funding->mode !== TableMode::ProfileReserved) {
+            return true;
+        }
+        $bank = new PlayerId(HouseAccount::forOwner($table->ownerId));
+        $profile = $this->store->read(RecordKind::Profile, $bank->value);
+        if (($profile['status'] ?? null) !== ProfileStatus::Active->value) {
+            return false;
+        }
+        $required = FundingAmount::wholeChips($config->options['bank']);
+        $balance = (new Accounts($this->store))->balance($bank, new AssetId($required->asset));
+
+        return $balance->available->units >= $required->units;
     }
 
     public function reserve(ReservationRequest $request): PlayReservation
