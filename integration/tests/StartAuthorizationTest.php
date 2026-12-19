@@ -171,6 +171,19 @@ final class StartAuthorizationTest extends IntegrationTestCase
         $this->reject(fn (): array => $s->act('holdem-one', $replacement, 'join', ['seat' => 5]), DomainException::class);
     }
 
+    public function testRecheckingAnExpiredGuestUsesTheCurrentProfileForParticipation(): void
+    {
+        $this->activeGuest();
+        $app = new Application($this->app->unit->connection(), new Clock(2000000010));
+        $guest = $this->scenario->second;
+        $actor = $app->players->access->current($guest);
+        $id = new ItemId('holdem-one');
+        self::assertNotNull($app->lobby->views->item($id, $actor)->engine->data['session_id']);
+        $app->players->profiles->changeStatus($guest->player, ProfileStatus::Blocked);
+        $this->reject(fn (): mixed => $app->lobby->views->item($id, $app->players->access->current($guest)), DomainException::class);
+        $this->reject(fn (): mixed => $app->lobby->views->item($id, $actor), DomainException::class);
+    }
+
     public function testExpiredAccessNeverAllowsAnotherSessionOrBlockedProfile(): void
     {
         $this->activeGuest();

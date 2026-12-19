@@ -114,6 +114,12 @@ transaction fails without committing, rolling back, or changing that transaction
 Concurrent writers remain unblocked by the audit reads. Owner movement documents
 include `correction_of` (original journal ID for corrections; null otherwise).
 
+Reconciliation classifies the transfer document even when the derived status
+is stale. Only known withdrawals and terminal top-ups can be excluded.
+Missing classifications, invalid JSON and non-object documents produce an
+audit discrepancy. The projection sends only pending amounts or an invalid
+record marker to PHP. The database still scans transfer history.
+
 Run `bash scripts/check.sh audit` for a guarded disposable PostgreSQL benchmark of
 full ledger reconstruction at 1,000, 10,000 and 100,000 journal entries. Fixture
 insertion is excluded from elapsed reconstruction time. Output includes peak PHP

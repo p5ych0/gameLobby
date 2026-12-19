@@ -14,6 +14,7 @@ final readonly class CardOffer
         public TableView $view,
         public ActionList $actions,
         public bool $starterAvailable,
+        public bool $profileActive,
         public ?array $deficit = null,
     ) {
     }

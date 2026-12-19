@@ -34,7 +34,12 @@ final readonly class CardInstance implements EngineInstance, SessionAccess
     public function summary(AccessContext $viewer): ItemView
     {
         $table = $this->runtime->store->find($this->id->value);
-        $offer = $this->offer($table, $viewer);
+
+        return $this->describe($this->offer($table, $viewer));
+    }
+
+    private function describe(CardOffer $offer): ItemView
+    {
         $result = $this->runtime->views->from($offer->view, $offer->actions);
         $data = $result->data;
         if ($offer->deficit !== null) {
@@ -47,7 +52,11 @@ final readonly class CardInstance implements EngineInstance, SessionAccess
 
     public function participation(AccessContext $actor): ?Participation
     {
-        $view = $this->summary($actor);
+        $offer = $this->offer($this->runtime->store->find($this->id->value), $actor);
+        if (!$offer->profileActive) {
+            return null;
+        }
+        $view = $this->describe($offer);
         $session = $view->data['session_id'];
         if ($session === null || !in_array($actor->requirePlayer(), array_column($view->data['mapping'], 'player_id'), true)) {
             return null;
@@ -91,7 +100,7 @@ final readonly class CardInstance implements EngineInstance, SessionAccess
                 ? new ActionList(new EngineAction('reconnect', 'Take control on this authenticated device', ActionPurpose::Play))
                 : new ActionList();
 
-            return new CardOffer($view, $actions, $starter);
+            return new CardOffer($view, $actions, $starter, $viewer->profileActive);
         }
 
         $view = $this->runtime->view($table, $player, $viewer, $starter);
@@ -103,7 +112,7 @@ final readonly class CardInstance implements EngineInstance, SessionAccess
             $actions = new ActionList(...array_values($available));
         }
 
-        return new CardOffer($view, $actions, $starter, $deficit);
+        return new CardOffer($view, $actions, $starter, $viewer->profileActive, $deficit);
     }
 
     public function execute(AuthorizedCommand $command): CommandResult

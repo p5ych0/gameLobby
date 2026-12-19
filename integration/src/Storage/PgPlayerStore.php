@@ -133,11 +133,26 @@ final readonly class PgPlayerStore implements PlayerStore, PendingTopUpSource
     public function pendingTopUpAmounts(): iterable
     {
         // Reconcile from the transfer documents, independently of derived state and outbox columns.
-        $rows = $this->sql->execute("SELECT document::json->'request'->'amount' AS amount
-            FROM player_records WHERE kind = 'transfer' AND document::json->>'status' = 'pending'
-                AND document::json->>'direction' = 'top-up'");
+        // Return a NULL marker for unclassifiable records, including malformed JSON.
+        $rows = $this->sql->execute("SELECT CASE WHEN category = 'credit' THEN document::json #> '{request,amount}' END
+            FROM (SELECT document, CASE
+                WHEN document IS NOT JSON OBJECT THEN 'invalid'
+                WHEN document::json->>'direction' = 'top-up' THEN
+                    CASE document::json->>'status'
+                        WHEN 'pending' THEN 'credit'
+                        WHEN 'failed' THEN 'terminal'
+                        WHEN 'succeeded' THEN 'terminal'
+                        ELSE 'invalid' END
+                WHEN document::json->>'direction' = 'withdrawal'
+                    AND document::json->>'status' IN ('pending', 'succeeded', 'failed') THEN 'debit'
+                ELSE 'invalid' END AS category
+                FROM player_records WHERE kind = 'transfer') AS transfers
+            WHERE category IN ('credit', 'invalid')");
         while (($amount = $rows->fetchColumn()) !== false) {
-            yield json_decode($amount ?? 'null', true, 64, JSON_THROW_ON_ERROR) ?? [];
+            if ($amount === null) {
+                throw new DomainException('Cannot classify transfer or find pending credit amount.');
+            }
+            yield json_decode($amount, true, 64, JSON_THROW_ON_ERROR) ?? [];
         }
     }
 

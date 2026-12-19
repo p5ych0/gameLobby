@@ -6,6 +6,7 @@ namespace P5ych0\GameIntegration\Tests;
 
 use DomainException;
 use PDO;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PDOStatement;
 use P5ych0\GameIntegration\Application;
 use P5ych0\GameIntegration\Storage\Connection;
@@ -20,6 +21,45 @@ use P5ych0\GamePlayer\Transfer\TransferRequest;
 
 final class PromisedCreditSnapshotTest extends IntegrationTestCase
 {
+    public static function unclassifiable(): array
+    {
+        return [
+            'unknown status' => [['direction' => 'top-up', 'status' => 'unknown']],
+            'unknown direction' => [['direction' => 'unknown', 'status' => 'pending']],
+            'missing status' => [['direction' => 'top-up']],
+            'missing direction' => [['status' => 'pending']],
+        ];
+    }
+
+    #[DataProvider('unclassifiable')]
+    public function testUnclassifiableTransfersInvalidateTheSnapshot(array $fields): void
+    {
+        $pdo = $this->app->unit->connection();
+        $fields['request'] = ['amount' => ['asset_id' => 'CHIP', 'units' => 19]];
+        $insert = $pdo->prepare("INSERT INTO player_records (kind, id, document) VALUES ('transfer', 'unclassified', ?)");
+        $insert->execute([json_encode($fields, JSON_THROW_ON_ERROR)]);
+        $audit = new LedgerAudit($this->app->players->store);
+        $this->reject(fn (): mixed => $audit->verify(), DomainException::class);
+        self::assertFalse($pdo->inTransaction());
+        self::assertSame([], $this->app->players->store->scan(RecordKind::Capacity));
+    }
+
+    public static function invalidDocuments(): array
+    {
+        return [['[]'], ['null'], ['{'], ['{"status":"pending","direction":"top-up"}']];
+    }
+
+    #[DataProvider('invalidDocuments')]
+    public function testUnclassifiableDocumentRaisesAnAuditDiscrepancy(string $document): void
+    {
+        $pdo = $this->app->unit->connection();
+        $insert = $pdo->prepare("INSERT INTO player_records (kind, id, document) VALUES ('transfer', 'broken', ?)");
+        $insert->execute([$document]);
+        $audit = new LedgerAudit($this->app->players->store);
+        $this->reject(fn (): mixed => $audit->verify(), DomainException::class);
+        self::assertFalse($pdo->inTransaction());
+    }
+
     public function testPendingAmountUsesTheTransferDocumentRegardlessOfFetchModeOrDerivedState(): void
     {
         $s = $this->scenario;
