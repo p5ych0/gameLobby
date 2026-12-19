@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace P5ych0\GameLobby\Examples;
 
+use P5ych0\GameLobby\Access\AccessContext;
 use P5ych0\GameLobby\Catalog\PlacementView;
 use P5ych0\GameLobby\Tests\Support\LobbyScenario;
 
@@ -21,5 +22,12 @@ $scenario->act('wheel-one', 'bet', $scenario->owner, ['stake' => 10, 'pocket' =>
 $scenario->act('slot-one', 'collect', $scenario->owner);
 $scenario->act('wheel-one', 'resolve', $scenario->owner);
 
+// The private item sorts first but cannot consume a slot in the spectator's page.
+$scenario->room('friends', $scenario->policy('friends'));
+$scenario->add('private', profile: 'preferans-sochi', room: 'friends');
+$scenario->open('friends');
+$viewer = AccessContext::spectator();
+$first = $scenario->app->views->search($viewer, limit: 2);
+$next = $scenario->app->views->search($viewer, after: $first[1]->id, limit: 2);
 echo json_encode(array_map(static fn (PlacementView $view): array => $view->toArray(),
-    $scenario->app->views->search($scenario->owner)), JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT).PHP_EOL;
+    [...$first, ...$next]), JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT).PHP_EOL;

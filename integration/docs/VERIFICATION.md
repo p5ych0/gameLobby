@@ -5,14 +5,14 @@ Verified locally on 2026-12-19 with PHP 8.5.11, PHPUnit 13.5.4, PCOV 1.0.12 and 
 | Gate | Result |
 | --- | --- |
 | Compose equivalent of `bash scripts/check.sh` | Passed |
-| Compose equivalent of `bash scripts/coverage.sh` | Passed, 96 tests / 627 assertions |
+| Compose equivalent of `bash scripts/coverage.sh` | Passed, 124 tests / 890 assertions |
 | Failures / errors / skipped | 0 / 0 / 0 |
-| PHP rule checker | 98 files, zero violations |
+| PHP rule checker | 104 files, zero violations |
 | Rule checker mutation controls | All 20 invalid fixtures rejected |
-| Executable line coverage | 91.53% (983/1074), rounded from Clover |
+| Executable line coverage | 92.43% (1026/1110), rounded from Clover |
 | Compose equivalent of `bash scripts/demo.sh` | Passed |
 
-The exact final coverage report is `../coverage/run-gsdgiinteg5/html/index.html`;
+The exact final coverage report is `../coverage/run-gsr19pg1/html/index.html`;
 Clover, JUnit and the text report are in that directory. Coverage includes only this
 application's source. Separate race-child process coverage is not merged; standalone
 GamePlayer, GameLobby and CardGames sources have their own reports.
@@ -55,6 +55,18 @@ and expiry after commit. Existing sender/controller authorization still precedes
 receipt disclosure; roster start authorization runs only for new execution.
 Composer-installed resource lookup is also exercised by the clean Octane host.
 
+
+## Waiting rooms, match ownership and discovery
+
+`WaitingGuestCleanupTest` and `WaitingAccessTest` check admission loss, replacement,
+continued play, competing maintenance jobs and a failed refund transaction.
+`ConnectedHoldDeadlineTest` compares views with commands at 599, 600 and 601
+seconds, including a device change and a race between readiness and cleanup.
+`PlayerActivationRaceTest` runs two PHP processes against the player store
+without inserting any game session. It checks competing instances, rollback
+and duplicate confirmations without a reference. `DiscoveryAccessTest`
+checks both SQL candidate lists before the page limit and the authorized
+public result, including rollback and grants with different deadlines.
 
 ## Additional regressions
 

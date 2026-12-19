@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace P5ych0\GameIntegration\Storage;
 
+use P5ych0\GameLobby\Access\RoomAudience;
 use P5ych0\GameLobby\Catalog\ItemFilter;
 use P5ych0\GameLobby\Identity\ItemId;
 use P5ych0\GameLobby\Identity\LobbyId;
@@ -44,9 +45,15 @@ final readonly class PgCatalogStore implements CatalogStore
         return $this->documents('SELECT id, document FROM catalog_records WHERE kind = ? ORDER BY id', [$kind->value]);
     }
 
-    public function rooms(?LobbyId $lobby, ?RoomId $after, int $limit): array
+    public function rooms(?LobbyId $lobby, ?RoomId $after, int $limit, ?RoomAudience $audience = null): array
     {
-        return $this->select("kind = 'room'", ["document::json->>'lobby'" => $lobby?->value], $after?->value, $limit);
+        $parameters = [];
+        $where = "kind = 'room'";
+        if ($audience !== null) {
+            $where .= ' AND '.$this->visibility($audience, $parameters);
+        }
+
+        return $this->select($where, ["document::json->>'lobby'" => $lobby?->value], $after?->value, $limit, $parameters);
     }
 
     public function roomsById(array $ids): array
@@ -59,17 +66,44 @@ final readonly class PgCatalogStore implements CatalogStore
         return $this->documents("SELECT id, document FROM catalog_records WHERE kind = 'room' AND id IN ($placeholders)", $ids);
     }
 
-    public function items(ItemFilter $filter, ?ItemId $after, ?int $limit): array
+    public function items(ItemFilter $filter, ?ItemId $after, ?int $limit, ?RoomAudience $audience = null): array
     {
         $where = "kind = 'item'";
         $parameters = [];
         if ($limit !== null) {
             $where .= " AND status <> 'removed'";
+            if ($audience !== null) {
+                $where .= " AND room_id IN (SELECT id FROM catalog_records WHERE kind = 'room' AND "
+                    .$this->visibility($audience, $parameters).')';
+            }
             $where .= $this->cardCriteria($filter, $parameters);
         }
 
         return $this->select($where, ['room_id' => $filter->room?->value, 'engine_id' => $filter->engine,
             'profile_id' => $filter->profile], $after?->value, $limit, $parameters);
+    }
+
+    /** The indexed candidate and the exact deadline check must match the same invitation. */
+    private function visibility(RoomAudience $audience, array &$parameters): string
+    {
+        if ($audience->playerId === null) {
+            return 'room_public';
+        }
+        $conditions = ['room_public', 'room_owner = ?'];
+        $parameters[] = $audience->playerId;
+        if ($audience->managedRooms !== []) {
+            $conditions[] = 'id = ANY(ARRAY(SELECT json_array_elements_text(?::json)))';
+            $parameters[] = json_encode($audience->managedRooms, JSON_THROW_ON_ERROR);
+        }
+        $conditions[] = "(invitations @> ?::jsonb AND EXISTS (
+            SELECT 1 FROM jsonb_array_elements(invitations) AS invite
+            WHERE invite->>'recipient' = ? AND NOT (invite->>'revoked')::boolean
+                AND (invite->>'expiresAt')::bigint > ?))";
+        $parameters[] = json_encode([['recipient' => $audience->playerId]], JSON_THROW_ON_ERROR);
+        $parameters[] = $audience->playerId;
+        $parameters[] = $audience->now;
+
+        return '('.implode(' OR ', $conditions).')';
     }
 
     /** Only CardView guarantees an integer entry interval. Other providers retain their own domain checks. */

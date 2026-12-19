@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace P5ych0\GameLobby\Storage;
 
+use P5ych0\GameLobby\Access\RoomAudience;
 use P5ych0\GameLobby\Catalog\ItemFilter;
 use P5ych0\GameLobby\Identity\ItemId;
 use P5ych0\GameLobby\Identity\LobbyId;
@@ -46,7 +47,7 @@ final class MemoryStore implements CatalogStore, MemoryParticipant
         return array_map(static fn (string $data): array => json_decode($data, true, 64, JSON_THROW_ON_ERROR), $this->records[$kind->value] ?? []);
     }
 
-    public function rooms(?LobbyId $lobby, ?RoomId $after, int $limit): array
+    public function rooms(?LobbyId $lobby, ?RoomId $after, int $limit, ?RoomAudience $audience = null): array
     {
         $rows = array_filter($this->scan(RecordKind::Room), static fn (array $room): bool =>
             ($lobby === null || $room['lobby'] === $lobby->value) && ($after === null || strcmp($room['id'], $after->value) > 0));
@@ -65,7 +66,7 @@ final class MemoryStore implements CatalogStore, MemoryParticipant
         return $rooms;
     }
 
-    public function items(ItemFilter $filter, ?ItemId $after, ?int $limit): array
+    public function items(ItemFilter $filter, ?ItemId $after, ?int $limit, ?RoomAudience $audience = null): array
     {
         $rows = array_filter($this->scan(RecordKind::Item), static fn (array $item): bool =>
             ($filter->room === null || $item['room'] === $filter->room->value)

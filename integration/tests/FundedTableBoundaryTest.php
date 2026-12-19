@@ -43,6 +43,10 @@ final class FundedTableBoundaryTest extends IntegrationTestCase
         self::assertSame(1200, $s->balance($s->first)->reservedForPlay->units);
         $app = new Application($this->app->unit->connection(), new Clock(2000000000 + $seconds));
         $later = new Scenario($app);
+        $actor = $app->players->access->current($later->first);
+        $actions = $app->lobby->commands->actions(new ItemId('holdem-one'), $actor)->actions;
+        self::assertArrayHasKey('reconnect', $actions);
+        self::assertArrayNotHasKey('leave', $actions);
         $maintenance = new TableMaintenance($app->cards->runtime, new CatalogRepository(new PgCatalogStore($app->unit)));
         $digest = new DatabaseDigest($app->unit->connection());
         for ($i = 0; $i < 2; ++$i) {

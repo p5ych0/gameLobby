@@ -1,4 +1,4 @@
-![Coverage](https://img.shields.io/badge/coverage-91.53%25-green) ![Tests](https://img.shields.io/badge/tests-96_passed-brightgreen)
+![Coverage](https://img.shields.io/badge/coverage-92.43%25-green) ![Tests](https://img.shields.io/badge/tests-124_passed-brightgreen)
 
 # PostgreSQL integration reference
 
@@ -29,7 +29,12 @@ bash scripts/check.sh
 bash scripts/coverage.sh
 bash scripts/demo.sh
 bash scripts/check.sh benchmark
+bash scripts/check.sh catalog
 ```
+
+The `benchmark` mode measures personal balance history. The `catalog` mode
+measures a guest with access to one room in a thousand and an owner with
+access to all rooms. See [results and query plans](docs/TABLE-READS.md).
 
 Each command creates a uniquely named Compose project with temporary PostgreSQL
 storage and no published database port. It applies `schema.sql` only after proving
@@ -155,6 +160,11 @@ item endpoint for private views. Discovery returns a shorter public card summary
 
 ### Participation and settlement boundaries
 
+Schedule `TableMaintenance::expire` for occupied waiting tables even when no
+hold or disconnect timer is due. It also rechecks private room access after
+an invitation expires, a grant is revoked or visibility changes. See the
+[waiting roster example](docs/WAITING.md).
+
 After start, an expired guest or an existing participant in a newly private room
 can use the item ID to read their current match. Include its exact `sessionId` for
 `act`, `ready-next`, `disconnect`, `reconnect` and `leave`. All current controller,
@@ -175,10 +185,17 @@ Waiting-seat disconnection and reservation expiry have separate deadlines.
 A 120-second disconnect releases a still-valid hold. At 600 seconds an expired
 hold is recorded as expired. Both timer processing and reconnect apply the
 deadline before letting a controller take the seat. A reconnect after a waiting
-deadline returns the updated table with the seat removed. A timer run that
-finds no outstanding deadline due leaves both table and item revisions intact.
+deadline returns the updated table with the seat removed. A maintenance run that
+finds no due deadline or lost access leaves both table and item revisions intact.
 Card maintenance checks the placement engine before loading a table because
 separate engines can use the same instance ID.
+
+For example, two connected players who joined at time T and confirmed their
+stakes can start at T+599 with the default hold duration. At T+600, before
+the worker runs, the item view and command list both omit `start` and the
+expired seats' `ready` and `unready` actions. Reads do not release funds.
+Leave or wait for cleanup, then join again to reserve a fresh stake. Changing
+devices never extends the deadline. See `ConnectedHoldDeadlineTest`.
 
 Use `CommandKind::RemoveItem` with current room and item revisions to close a
 placed table. Direct engine `close` is unavailable. Removal checks quotas and

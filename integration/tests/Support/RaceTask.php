@@ -12,6 +12,7 @@ use P5ych0\GameIntegration\Storage\PgCatalogStore;
 use P5ych0\GameLobby\Identity\ItemId;
 use P5ych0\GameLobby\Storage\CatalogRepository;
 use P5ych0\GamePlayer\Funds\MoneyBook;
+use P5ych0\GamePlayer\Funds\PlayRequest;
 use P5ych0\GamePlayer\Identity\OperationId;
 use P5ych0\GamePlayer\Identity\PlayerId;
 use P5ych0\GamePlayer\Profile\PlayerContext;
@@ -31,6 +32,7 @@ final readonly class RaceTask
     {
         $actor = new PlayerContext(new PlayerId($data['player'] ?? '1001'), $data['controller'] ?? 'device-one');
         match ($data['kind']) {
+            'activate-reserve' => $this->app->players->reserves->activate(PlayRequest::fromArray($data['request']), $data['matchId']),
             'confirm-top-up' => $this->confirm($data),
             'compensate' => (new MoneyBook($this->app->players->store))->compensate(
                 new OperationId($data['original']), new OperationId($data['id']), $this->app->clock->now()),
@@ -46,7 +48,7 @@ final readonly class RaceTask
     {
         $request = TransferRequest::fromArray($data['request']);
         $result = new TransferResult($request, Direction::TopUp, TransferStatus::from($data['status']), $data['reference']);
-        $event = VerifiedProviderEvent::authenticated($request->providerId, $data['event']);
+        $event = isset($data['event']) ? VerifiedProviderEvent::authenticated($request->providerId, $data['event']) : null;
         $this->app->players->finalizer->confirm($result, $event);
     }
 }

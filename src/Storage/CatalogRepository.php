@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace P5ych0\GameLobby\Storage;
 
 use DomainException;
+use P5ych0\GameLobby\Access\RoomAudience;
 use P5ych0\GameLobby\Catalog\ItemFilter;
 use P5ych0\GameLobby\Catalog\Lobby;
 use P5ych0\GameLobby\Catalog\Room;
@@ -34,9 +35,9 @@ final readonly class CatalogRepository
         return RoomItem::fromArray($this->store->read(RecordKind::Item, $id->value) ?? throw new DomainException('Unknown item.'));
     }
 
-    public function rooms(?LobbyId $lobby, ?RoomId $after, int $limit): array
+    public function rooms(?LobbyId $lobby, ?RoomId $after, int $limit, ?RoomAudience $audience = null): array
     {
-        return array_values(array_map(Room::fromArray(...), $this->store->rooms($lobby, $after, $limit)));
+        return array_values(array_map(Room::fromArray(...), $this->store->rooms($lobby, $after, $limit, $audience)));
     }
 
     public function roomsFor(array $items): array
@@ -51,9 +52,9 @@ final readonly class CatalogRepository
         return array_values(array_map(RoomItem::fromArray(...), $this->store->items(new ItemFilter($room), null, null)));
     }
 
-    public function candidates(ItemFilter $filter, ?ItemId $after, int $limit): array
+    public function candidates(ItemFilter $filter, ?ItemId $after, int $limit, RoomAudience $audience): array
     {
-        return array_values(array_map(RoomItem::fromArray(...), $this->store->items($filter, $after, $limit)));
+        return array_values(array_map(RoomItem::fromArray(...), $this->store->items($filter, $after, $limit, $audience)));
     }
 
     public function saveRoom(Room $room, int $expected): void

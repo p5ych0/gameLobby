@@ -14,18 +14,68 @@ revision. A failed session, seat or balance write rolls both back.
 cursor before applying the limit. For card tables it also filters by room and
 item availability, free seats, entry unit and the inclusive buy-in range. A
 scalar subquery probes the unique table key as the ordered scan advances.
-Generated catalogue fields come from the current document. Only the public
-listing uses JSONB. Full table state and checkpoints keep their original codecs.
+The public listing and generated room invitation array use JSONB. Private
+table state and checkpoints keep their original codecs. The baseline schema
+derives visibility, ownership and invitations from each room document, so
+updates and rollbacks cannot leave stale access rows. Separate partial indexes
+support public and owned rooms. A GIN index narrows invitations by recipient.
+An exact check requires the same invitation to be unrevoked and to expire
+strictly after the supplied clock time. Management claims use exact string IDs.
+These conditions apply before the room or item limit, including cursor pages.
 
 The core still checks visibility and the final typed filter. It fetches rooms
 and public card listings in batches. Room lists use one grouped count per page.
 Providers with different entry domains retain their own filter semantics.
-Post-filtering can require more batches for private rooms or third-party engines.
+Concurrent access changes and third-party filters can require further batches.
 Catalogue discovery can span multiple statements and pages. A result is an
 observation at read time, with no guarantee a seat remains open. Commands
 recheck authority and compare revisions under locks before moving any funds.
 
-## Measurements on 19 December 2026
+## Sparse private catalogue on 19 December 2026
+
+From the integration root run `bash scripts/check.sh catalog`. Each size
+uses one private room and one waiting Holdem placement per record. Each
+room has one invitation. Player 1002 has a valid invitation to every
+thousandth room. Player 1001 owns them all. The first guest result is
+`i001000`. At 1,000 rooms a request for 20 entries returns only one.
+The benchmark calls `CatalogViews::search` with engine `cards` and profile
+`holdem`. It checks the expected IDs in order on every call. All six
+serialized page hashes matched the baseline.
+
+To reproduce the baseline, use a separate checkout of GameLobby at
+`330642f` with CardGames `eb248b8`, GamePlayer `8b78bfb` and CardDeck
+`81a9298`. Copy only `integration/scripts/catalog.php` and the updated
+`integration/scripts/check.sh` into that checkout and run the same command.
+Keep each checkout's own schema. Both runs used the configured PHP 8.5.11
+image without PCOV, disposable PostgreSQL 17, ANALYZE, a warm-up and three
+timed requests per case. Compare before → after.
+
+| Rooms | Viewer | Limit | Items | Queries | Rows to PHP | Peak bytes | Median ms |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | guest | 1 | 1 | 2001 → 3 | 2001 → 3 | 42368 → 31320 | 416.849 → 1.199 |
+| 1,000 | guest | 20 | 1 | 102 → 3 | 2001 → 3 | 740848 → 31320 | 53.486 → 0.901 |
+| 1,000 | owner | 20 | 20 | 3 → 3 | 60 → 60 | 571328 → 571824 | 1.236 → 1.462 |
+| 100,000 | guest | 1 | 1 | 2001 → 3 | 2001 → 3 | 42368 → 31320 | 381.070 → 3.696 |
+| 100,000 | guest | 20 | 20 | 2020 → 3 | 40020 → 60 | 795352 → 571824 | 1118.853 → 4.815 |
+| 100,000 | owner | 20 | 20 | 3 → 3 | 60 → 60 | 571328 → 571824 | 1.349 → 2.088 |
+
+Queries and rows count prepared SELECT executions and rows delivered by
+PDO, including room and public listing batches. Peak bytes measure the
+additional PHP heap at peak above the pre-call level. The timer excludes
+seeding, authentication, connection setup, EXPLAIN and HTTP. Each JSON
+result includes all samples and the first candidate query's separate
+`EXPLAIN (ANALYZE, BUFFERS)` plan.
+
+The larger guest page fetched 20 placements, 20 rooms and 20 public
+summaries. Internally, the candidate plan found 100 invitation matches
+through `invited_rooms`, checked those grants and probed `room_items`
+100 times before ordering the visible items. The owner still needed three
+queries and paid about 0.74 ms extra at 100,000 rooms. This trade-off and
+index maintenance costs matter for workloads dominated by broad access.
+The measurements are local observations on a shared machine. They do
+not estimate write cost or production throughput.
+
+## Earlier public catalogue measurements on 19 December 2026
 
 These PHP 8.5.11 calls used isolated Compose PostgreSQL 17 services. Each call
 returned one matching placement in a mixed public room with one running

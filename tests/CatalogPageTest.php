@@ -6,6 +6,7 @@ namespace P5ych0\GameLobby\Tests;
 
 use InvalidArgumentException;
 use P5ych0\GameLobby\Access\AccessContext;
+use P5ych0\GameLobby\Access\RoomAudience;
 use P5ych0\GameLobby\Catalog\ItemFilter;
 use P5ych0\GameLobby\Identity\LobbyId;
 use P5ych0\GameLobby\Tests\Support\LobbyScenario;
@@ -13,6 +14,17 @@ use PHPUnit\Framework\TestCase;
 
 final class CatalogPageTest extends TestCase
 {
+    public function testAudienceUsesOnlyStringRoomClaimsAndNeverGrantsAccessFromMalformedClaims(): void
+    {
+        $actor = AccessContext::verified('42', 'phone', true, ['managedRooms' => [1, '02', false]]);
+        self::assertFalse($actor->manages('other', '1'));
+        self::assertTrue($actor->manages('other', '02'));
+        self::assertSame(['02'], (new RoomAudience($actor, 100))->managedRooms);
+        $stranger = AccessContext::verified('43', 'phone', true, ['managedRooms' => 'friends']);
+        self::assertFalse($stranger->manages('other', 'friends'));
+        self::assertSame([], (new RoomAudience($stranger, 100))->managedRooms);
+    }
+
     public function testHiddenRoomsAndItemsDoNotConsumeTheFirstVisibleSlot(): void
     {
         $s = new LobbyScenario();

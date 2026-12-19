@@ -13,6 +13,9 @@ CREATE TABLE catalog_records (
     status text GENERATED ALWAYS AS (document::json->>'status') STORED,
     accepting boolean GENERATED ALWAYS AS ((document::json->>'accepting')::boolean) STORED,
     profile_id text GENERATED ALWAYS AS (document::json #>> '{terms,spec,profile}') STORED,
+    room_public boolean GENERATED ALWAYS AS (document::json #>> '{policy,visibility}' = 'public') STORED,
+    room_owner text GENERATED ALWAYS AS (document::json->>'owner') STORED,
+    invitations jsonb GENERATED ALWAYS AS ((document::json->'invitations')::jsonb) STORED,
     PRIMARY KEY (kind, id)
 );
 CREATE UNIQUE INDEX one_engine_placement ON catalog_records (engine_id, instance_id) WHERE kind = 'item';
@@ -25,6 +28,9 @@ CREATE INDEX profile_items ON catalog_records (profile_id, id COLLATE "C")
     WHERE kind = 'item' AND status <> 'removed';
 CREATE INDEX lobby_rooms ON catalog_records ((document::json->>'lobby'), id COLLATE "C") WHERE kind = 'room';
 CREATE INDEX rooms_by_id ON catalog_records (id COLLATE "C") WHERE kind = 'room';
+CREATE INDEX public_rooms ON catalog_records (id COLLATE "C") WHERE kind = 'room' AND room_public;
+CREATE INDEX owned_rooms ON catalog_records (room_owner, id COLLATE "C") WHERE kind = 'room';
+CREATE INDEX invited_rooms ON catalog_records USING gin (invitations jsonb_path_ops) WHERE kind = 'room';
 
 CREATE TABLE player_records (
     kind text NOT NULL,

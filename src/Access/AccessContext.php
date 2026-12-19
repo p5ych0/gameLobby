@@ -39,6 +39,14 @@ final readonly class AccessContext
 
     public function manages(string $owner, string $roomId): bool
     {
-        return $this->playerId === $owner || in_array($roomId, $this->claims['managedRooms'] ?? [], true);
+        return $this->playerId === $owner || in_array($roomId, $this->managedRooms(), true);
+    }
+
+    /** Only explicit string IDs can authorize a room. */
+    public function managedRooms(): array
+    {
+        $ids = $this->claims['managedRooms'] ?? [];
+
+        return is_array($ids) ? array_values(array_filter($ids, is_string(...))) : [];
     }
 }

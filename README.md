@@ -1,4 +1,4 @@
-[![CI](https://github.com/p5ych0/gameLobby/actions/workflows/ci.yml/badge.svg)](https://github.com/p5ych0/gameLobby/actions/workflows/ci.yml) ![Coverage](https://img.shields.io/badge/coverage-93.41%25-brightgreen) ![Tests](https://img.shields.io/badge/tests-68_passed-brightgreen)
+[![CI](https://github.com/p5ych0/gameLobby/actions/workflows/ci.yml/badge.svg)](https://github.com/p5ych0/gameLobby/actions/workflows/ci.yml) ![Coverage](https://img.shields.io/badge/coverage-93.45%25-brightgreen) ![Tests](https://img.shields.io/badge/tests-69_passed-brightgreen)
 
 # GameLobby
 
@@ -111,7 +111,16 @@ results by default. Choose a limit from 1 to 100 and pass the final returned
 `RoomId` or `ItemId` as the exclusive `after` cursor for the next request.
 Keep the same filter. IDs sort in byte order, including numeric strings.
 A short page ends traversal. Access and current terms are checked again on
-each page. Sparse permissions can require scanning several batches.
+each page. The [catalogue example](examples/catalog.php) reads two pages
+as a spectator with a private item ahead of the first visible item.
+
+Storage adapters implement the final optional `?RoomAudience $audience = null`
+parameter on both `CatalogStore::rooms` and `CatalogStore::items`. It carries
+the verified player ID, explicit managed room IDs and check time. PostgreSQL
+prefilters by these fields before applying the page limit. The memory store
+can return broader batches. The core always enforces current room access.
+An ongoing match can allow personal continuation without making the room
+discoverable. Internal quota and lifecycle reads remain unfiltered.
 
 `CatalogStore` supplies ordered candidate reads, bulk room lookup and grouped
 counts. An engine can implement `PublicListings` for batched public summaries.

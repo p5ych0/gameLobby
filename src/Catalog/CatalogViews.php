@@ -10,6 +10,7 @@ use P5ych0\GameLobby\Access\AccessContext;
 use P5ych0\GameLobby\Engine\ItemView;
 use P5ych0\GameLobby\Engine\PublicListings;
 use P5ych0\GameLobby\Access\RoomAccess;
+use P5ych0\GameLobby\Access\RoomAudience;
 use P5ych0\GameLobby\Identity\ItemId;
 use P5ych0\GameLobby\Identity\LobbyId;
 use P5ych0\GameLobby\Identity\RoomId;
@@ -45,7 +46,7 @@ final readonly class CatalogViews
         $this->requireLimit($limit);
         $visible = [];
         do {
-            $rooms = $this->repository->rooms($lobby, $after, $limit);
+            $rooms = $this->repository->rooms($lobby, $after, $limit, new RoomAudience($actor, $this->clock->now()));
             foreach ($rooms as $room) {
                 $after = $room->id;
                 if ($this->access->visible($room, $actor, $this->clock->now())) {
@@ -84,7 +85,7 @@ final readonly class CatalogViews
         $this->requireLimit($limit);
         $result = [];
         do {
-            $items = $this->repository->candidates($filter, $after, $limit);
+            $items = $this->repository->candidates($filter, $after, $limit, new RoomAudience($actor, $this->clock->now()));
             $rooms = $this->repository->roomsFor($items);
             $visible = [];
             foreach ($items as $item) {
