@@ -51,6 +51,7 @@ final readonly class CardHistory
     public function finish(Table $table, SettlementPlan $plan): void
     {
         $entries = [];
+        $scores = self::scores($plan);
         foreach ($plan->entries as $entry) {
             if (!$entry->house) {
                 $entries[$entry->playerId] = $entry;
@@ -63,7 +64,7 @@ final readonly class CardHistory
             $ledger = $paid ? $this->players->read(RecordKind::Settlement, $start->engine->matchKey($start->matchId))['ledger_entries'] : [];
             $status = self::status($plan->outcome);
             $this->history->finish($start, new GameFinish($plan->completedAt, $plan->outcome, $status, $returned,
-                $this->scores($plan, $seat->playerId), array_values($ledger)));
+                $scores[$seat->playerId] ?? [], array_values($ledger)));
         }
     }
 
@@ -87,14 +88,14 @@ final readonly class CardHistory
             new PlayerId($seat->playerId), new ParticipationId($seat->participationId), $match->startedAt, $buyIn, $lobby, $room, $item);
     }
 
-    private function scores(SettlementPlan $plan, string $player): array
+    /** @return array<array-key, list<GameScore>> Exact components grouped by participant. */
+    public static function scores(SettlementPlan $plan): array
     {
         $scores = [];
         foreach ($plan->scores as $score) {
-            if ($score->playerId === $player) {
-                foreach ($score->components as $name => $value) {
-                    $scores[] = new GameScore($score->scope, $name, $value->numerator, $value->denominator);
-                }
+            $scores[$score->playerId] ??= [];
+            foreach ($score->components as $name => $value) {
+                $scores[$score->playerId][] = new GameScore($score->scope, $name, $value->numerator, $value->denominator);
             }
         }
 

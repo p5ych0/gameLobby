@@ -118,7 +118,7 @@ The harness creates a fresh test setup and resets fixtures.
 
 Discard old database sessions, including any cached sequence blocks. Verify
 the database clock before starting. Keep the database quiescent until all
-eleven stages succeed. Each stage runs in its own read-only repeatable-read
+twelve stages succeed. Each stage runs in its own read-only repeatable-read
 transaction. Sequence state is outside MVCC. Never run the full restore
 audit as part of an HTTP request.
 
@@ -162,10 +162,18 @@ audit as part of an HTTP request.
 9. `RestoredMaintenanceAudit` checks maintenance eligibility and seat deadlines.
    Early wakeups and overdue work are allowed. A later eligible retry or a live
    lease is distinct from an ordinary preventive check.
-10. `RestoredCardHistoryAudit` checks the reverse link from paid player results
+10. `RestoredCatalogAudit` validates hosted card placements in both directions,
+    including empty tables with no scheduled work. The owner's profile must be
+    readable by the settlement worker even when the owner never played. Active
+    owners also need readable host claims if assigned. Blocked and closed
+    profiles retain their identity. A closed owner requires both the table
+    and the room to be closed.
+11. `RestoredCardHistoryAudit` checks the reverse link from paid player results
     and settled reservations to personal game history, excluding bank payouts.
-    Card completion status must agree with the outcome.
-11. `LedgerAudit` independently validates fingerprints, reconstructed balances
+    Card completion status must agree with the outcome. For archived card
+    plans each player's exact score components must agree in value and
+    multiplicity. Standalone histories need no hosted plan.
+12. `LedgerAudit` independently validates fingerprints, reconstructed balances
    and promised credit. All checks use local data and never repair it.
 
 Require exit code zero before resuming service. On failure keep the service

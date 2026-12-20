@@ -26,6 +26,7 @@ final readonly class RestoredDatabaseAudit
             'sessions' => new RestoredSessionAudit($this->unit),
             'settlements' => new RestoredSettlementAudit($this->unit),
             'maintenance' => new RestoredMaintenanceAudit($this->unit),
+            'catalog' => new RestoredCatalogAudit($this->unit),
             'cards' => new RestoredCardHistoryAudit($this->unit),
             'ledger' => new LedgerAudit(new PgPlayerStore($this->unit)),
         ];

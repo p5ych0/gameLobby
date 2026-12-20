@@ -28,13 +28,21 @@ final readonly class RestoredCardHistoryAudit
             SELECT id, instance_id, match_id, participation_id, player_id, document
             FROM player_records WHERE kind = 'game' AND engine_id = 'cards'
         )
-        SELECT r.reservation_id AS reserve, p.reservation_id AS payout, p.outcome,
-            g.document, h.event_type
+        SELECT r.reservation_id AS reserve, p.reservation_id AS payout, p.outcome, g.document, h.event_type,
+            COALESCE(g.match_id, r.match_id, p.match_id) COLLATE "C" AS match_key, false AS archived,
+            s.id AS session_id, NULL AS room_id, NULL AS item_id, NULL AS lobby_id
         FROM settled r FULL JOIN payouts p USING (reservation_id, instance_id, match_id, participation_id, player_id)
         FULL JOIN games g USING (instance_id, match_id, participation_id, player_id)
+        LEFT JOIN game_sessions s ON s.match_id = g.match_id AND s.table_id = g.instance_id
         -- The game key includes the raw match ID. RestoredHistoryAudit checks the encoded history filters.
         LEFT JOIN player_history h ON h.kind = 'game' AND h.id = g.id AND h.player_id = g.player_id
             AND h.engine_id = 'cards'
+        -- Stream each validated plan once, even if all its player records disappeared.
+        UNION ALL
+        SELECT NULL, NULL, NULL, j.plan, NULL, j.match_id, true, NULL, j.room_id, j.item_id, c.document::json->>'lobby'
+        FROM settlement_jobs j LEFT JOIN catalog_records c ON c.kind = 'room' AND c.id = j.room_id
+        WHERE j.complete
+        ORDER BY match_key, archived DESC
         SQL;
 
     public function __construct(private PgUnit $unit)
@@ -46,15 +54,31 @@ final readonly class RestoredCardHistoryAudit
         $this->unit->readSnapshot(function (): void {
             $sql = new Sql($this->unit);
             $sql->execute(self::PARTICIPATIONS);
+            $archive = null;
             while (($rows = $sql->rows('FETCH FORWARD 256 FROM restored_card_history')) !== []) {
                 foreach ($rows as $row) {
-                    $this->check($row);
+                    if ($archive !== null && $row['match_key'] !== $archive->matchId) {
+                        $archive->finish();
+                        $archive = null;
+                    }
+                    if ($row['archived']) {
+                        $archive = new RestoredCardScores($row['match_key'], $row['document'],
+                            $row['room_id'], $row['item_id'], $row['lobby_id']);
+                    } else {
+                        $game = $this->check($row);
+                        // A retained session identifies the hosted match even if both copies of its plan were lost.
+                        if ($archive === null && $row['session_id'] !== null && $game['finish'] !== null) {
+                            throw new DomainException(RestoredCardScores::DIFFERENT);
+                        }
+                        $archive?->check($game, $row['session_id']);
+                    }
                 }
             }
+            $archive?->finish();
         });
     }
 
-    private function check(array $row): void
+    private function check(array $row): array
     {
         $game = json_decode($row['document'] ?? '', true, 64);
         $finish = $game['finish'] ?? null;
@@ -64,12 +88,14 @@ final readonly class RestoredCardHistoryAudit
             throw new DomainException(self::MISSING);
         }
         if ($finish === null) {
-            return;
+            return $game;
         }
         $outcome = $paid ? $row['outcome'] : ($finish['outcome'] ?? null);
         if (!is_string($outcome) || ($finish['outcome'] ?? null) !== $outcome
             || ($finish['status'] ?? null) !== CardHistory::status($outcome)->value || $row['event_type'] !== $finish['status']) {
             throw new DomainException(self::STATUS);
         }
+
+        return $game;
     }
 }

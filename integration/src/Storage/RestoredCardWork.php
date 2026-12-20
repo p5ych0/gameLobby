@@ -7,6 +7,7 @@ namespace P5ych0\GameIntegration\Storage;
 use Composer\InstalledVersions;
 use DomainException;
 use InvalidArgumentException;
+use P5ych0\CardGames\Runtime\TableRegistryFactory;
 use P5ych0\CardGames\Table\TableCodec;
 use P5ych0\CardGames\Table\TableRules;
 use P5ych0\CardGames\Table\TableStatus;
@@ -37,13 +38,16 @@ final readonly class RestoredCardWork
 
     // Allow one tick of the scheduler's whole-second clock. Absolute deadlines do not move.
     private const int CLOCK_SKEW_SECONDS = 1;
-    private const string INVALID = 'Invalid restored card table placement.';
+    public const string INVALID = 'Invalid restored card table placement.';
+
+    public static function registries(): TableRegistryFactory
+    {
+        return require InstalledVersions::getInstallPath('p5ych0/cardgames') . '/config/tables.php';
+    }
 
     public static function tableCodec(): TableCodec
     {
-        $registries = require InstalledVersions::getInstallPath('p5ych0/cardgames') . '/config/tables.php';
-
-        return new TableCodec(new TableRules($registries));
+        return new TableCodec(new TableRules(self::registries()));
     }
 
     public static function validScores(mixed $data): bool
@@ -61,6 +65,14 @@ final readonly class RestoredCardWork
     }
 
     public static function placement(array $row, array $table): string
+    {
+        [, $room] = self::resolve($row, $table);
+
+        return $room->lobbyId->value;
+    }
+
+    /** @return array{RoomItem, Room} */
+    public static function resolve(array $row, array $table): array
     {
         $item = json_decode($row['item_document'] ?? '', true, 64);
         $room = json_decode($row['room_document'] ?? '', true, 64);
@@ -85,12 +97,14 @@ final readonly class RestoredCardWork
                 || ($pending['owner'] ?? null) !== $row['owner_id'] || !isset($pending['spec']['fields'], $pending['required']))) {
                 throw new DomainException(self::INVALID);
             }
-            self::lifecycle(RoomItem::fromArray($item), Room::fromArray($room), $table);
+            $placement = RoomItem::fromArray($item);
+            $parent = Room::fromArray($room);
+            self::lifecycle($placement, $parent, $table);
         } catch (DomainException|InvalidArgumentException|TypeError|ValueError $error) {
             throw new DomainException(self::INVALID, previous: $error);
         }
 
-        return $room['lobby'];
+        return [$placement, $parent];
     }
 
     private static function lifecycle(RoomItem $item, Room $room, array $table): void
@@ -102,6 +116,7 @@ final readonly class RestoredCardWork
             || ($table['draining'] ?? null) !== ($closing || $closed) || ($closing && !$busy)
             || ($room->status === RoomStatus::Closed && !$closing && !$closed)
             || ($busy && $item->status === ItemStatus::Suspended)
+            || (!$busy && $item->status === ItemStatus::Active && !$item->accepting)
             || ($item->accepting && $item->status !== ItemStatus::Active)
             || ($item->pending !== null && (!$busy || $item->accepting || $item->status !== ItemStatus::Active))) {
             throw new DomainException(self::INVALID);
