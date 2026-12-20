@@ -52,7 +52,8 @@ elif [[ ${2:-check} == benchmark ]]; then
     php -d memory_limit=1536M scripts/benchmark.php
 elif [[ ${2:-check} == coverage ]]; then
     php --ri pcov
-    composer check:coverage
+    # Full PostgreSQL runs on CI can exceed the default five-minute Composer timeout.
+    COMPOSER_PROCESS_TIMEOUT=900 composer check:coverage
 else
-    composer check
+    COMPOSER_PROCESS_TIMEOUT=900 composer check
 fi
