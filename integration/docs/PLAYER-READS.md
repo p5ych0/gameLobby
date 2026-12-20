@@ -116,23 +116,48 @@ requires the existing run identity and accepts only the isolated Compose DSN.
 Do not run initialization or the test harness against the restored database.
 The harness creates a fresh test setup and resets fixtures.
 
-1. `RestoredTransferAudit` checks account owner projections and reads transfer,
-   profile, outbox, schedule and journal records in batches of 256. It checks
-   operation keys, owners, directions, statuses and leases. Each pending
-   operation must have scheduled work due at the later of the outbox deadline
-   and lease expiry, subject to temporary host claims and retry backoff.
-   A blocked owner may have pending work. A closed owner may not.
-   The audit joins receipt entries to transfer postings in both directions.
-   It uses the same `TransferPosting` constructors as live writes to verify
-   ordered IDs, owner, provider, operation, asset, amounts, buckets and
-   fingerprints. This detects missing holds and orphan terminal postings.
-2. `LedgerAudit` independently reconstructs balances and checks promised
-   credit. The two audits use separate read-only repeatable-read snapshots.
-   Neither audit contacts providers or repairs financial data.
+Discard old database sessions, including any cached sequence blocks. Verify
+the database clock before starting. Keep the database quiescent until all
+seven stages succeed. Each stage runs in its own read-only repeatable-read
+transaction. Sequence state is outside MVCC. Never run the full restore
+audit as part of an HTTP request.
+
+1. `RestoredSequenceAudit` compares the next usable number with the greatest
+   positive, globally unique number issued to the journal, game history,
+   operation log or reconciliation. It reads the catalog and allocator
+   without advancing either. An uncalled sequence can still issue its last
+   value. Rollback gaps and a generator ahead of the records are valid.
+   The allocator must ascend, stay positive, have headroom and neither cycle
+   nor cache multiple numbers across sessions.
+2. `RestoredTransferAudit` checks account and transfer ownership, outbox,
+   schedule and receipt postings in both directions. Only eligible work can
+   have a host override. The normal deadline is the later of the outbox due
+   time and delivery lease expiry. A host claim can extend up to 30 seconds
+   from database time. Unclaimed retries use the failure-specific delay
+   starting at 2 seconds and doubling to 300 seconds. Allow one extra clock
+   tick. Expired work remains recoverable. A pending delivery needs room for
+   a distinct next attempt. Blocked owners may have work outstanding.
+3. `RestoredReferenceAudit` verifies each non-null provider reference against
+   its local unique key, scope and direction-specific request fingerprint.
+   Batches of 512 and a reverse count detect missing, conflicting and orphan
+   claims. Late contradictory events do not acquire additional claims.
+4. `RestoredHistoryAudit` replays postings, checks their recorded changes and
+   matches every participant to the statement, including filter and cursor
+   columns. It also checks game identity, timelines and game projections.
+   Ordered cursors bound the rows in flight. Account state grows with the
+   number of distinct accounts. PostgreSQL sorts may use temporary files.
+5. `RestoredReserveAudit` reconciles open funds, reusable claims, owners,
+   match identities, payouts, settlement postings and current card table
+   funding contracts, including the bank. It does not execute a game.
+6. `RestoredParticipationAudit` checks profiles and permanent match bindings
+   for free and paid games. Paid results must agree with the actual reserve,
+   settlement, payout and journal references.
+7. `LedgerAudit` independently validates fingerprints, reconstructed balances
+   and promised credit. All checks use local data and never repair it.
 
 Require exit code zero before resuming service. On failure keep the service
 offline, investigate the reported phase against trusted records and repeat
-both checks after recovery. These checks establish internal consistency.
+the entire command after recovery. These checks establish internal consistency.
 Provider reconciliation still uses the original operation ID and status lookup.
 
 Profile closure holds the owner's profile lock and checks pending operations

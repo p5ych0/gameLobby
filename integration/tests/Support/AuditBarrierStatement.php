@@ -18,7 +18,8 @@ final class AuditBarrierStatement extends PDOStatement
 
     public function execute(?array $params = null): bool
     {
-        $this->journal = str_contains($this->queryString, 'SELECT id, document FROM player_records') && $params === ['journal'];
+        $this->journal = $this->queryString === 'FETCH FORWARD 256 FROM audit_journal'
+            || (str_contains($this->queryString, 'SELECT id, document FROM player_records') && $params === ['journal']);
 
         return parent::execute($params);
     }
@@ -26,7 +27,7 @@ final class AuditBarrierStatement extends PDOStatement
     public function fetchAll(int $mode = PDO::FETCH_DEFAULT, mixed ...$args): array
     {
         $rows = parent::fetchAll($mode, ...$args);
-        if ($this->journal) {
+        if ($this->journal && $rows !== []) {
             ($this->barrier)();
         }
 

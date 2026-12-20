@@ -9,9 +9,14 @@ use DomainException;
 /** Short leases distribute due IDs. Domain locks and receipts decide whether an effect is still needed. */
 final readonly class WorkSchedule
 {
+    public const int LEASE_SECONDS = 30;
+
     private const int BATCH = 8;
-    private const int LEASE_SECONDS = 30;
+    private const int FIRST_RETRY_SECONDS = 2;
+    private const int MAX_RETRY_SHIFT = 8;
     private const int MAX_RETRY_SECONDS = 300;
+    // work_schedule.failures is a PostgreSQL integer. Further failures retain the maximum backoff.
+    private const int MAX_FAILURES = 2_147_483_647;
     private Sql $sql;
 
     public function __construct(private PgUnit $unit)
@@ -45,7 +50,7 @@ final readonly class WorkSchedule
             throw new DomainException('Work must start outside business transactions.');
         }
 
-        return $this->unit->run(fn (): bool => $this->lockLease($work) && $this->sql->execute(<<<'SQL'
+        return $this->unit->run(fn (): bool => $this->lockLease($work) !== null && $this->sql->execute(<<<'SQL'
             UPDATE work_schedule SET ready_at = work_time() + ?
             WHERE kind = ? AND subject = ? AND lease = ? AND ready_at > work_time()
             SQL, [self::LEASE_SECONDS, $work['kind'], $work['subject'], $work['lease']])->rowCount() === 1);
@@ -62,26 +67,44 @@ final readonly class WorkSchedule
     /** A save replaces the token in the business transaction. Only an unchanged table needs acknowledgement. */
     public function checked(array $work, int $startedAt): void
     {
-        $this->unit->run(fn (): bool => $this->lockLease($work) && $this->sql->execute(<<<'SQL'
+        $this->unit->run(fn (): bool => $this->lockLease($work) !== null && $this->sql->execute(<<<'SQL'
             UPDATE work_schedule SET ready_at = maintenance_time(subject, deadline, ?), failures = 0, lease = NULL
             WHERE kind = 'maintenance' AND subject = ? AND lease = ? AND ready_at > work_time()
             SQL, [$startedAt, $work['subject'], $work['lease']]));
     }
 
-    public function failed(array $work): void
+    /** Use the recorded count, including the failure that scheduled this retry. */
+    public static function retryDelay(int $failures): int
     {
-        $this->unit->run(fn (): bool => $this->lockLease($work) && $this->sql->execute(<<<'SQL'
-            UPDATE work_schedule SET ready_at = work_time() + least(?, 2 << least(8, failures)),
-                failures = failures + 1, lease = NULL
-            WHERE kind = ? AND subject = ? AND lease = ? AND ready_at > work_time()
-            SQL, [self::MAX_RETRY_SECONDS, $work['kind'], $work['subject'], $work['lease']]));
+        if ($failures < 1) {
+            throw new DomainException('A retry requires a positive failure count.');
+        }
+        // Bound the shift before applying the cap, even for very large counters.
+        return min(self::MAX_RETRY_SECONDS, self::FIRST_RETRY_SECONDS << min(self::MAX_RETRY_SHIFT, $failures - 1));
     }
 
-    /** The expiry UPDATE gets a fresh statement clock after any row-lock wait. */
-    private function lockLease(array $work): bool
+    public function failed(array $work): void
     {
-        return $this->sql->one('SELECT subject FROM work_schedule
+        $this->unit->run(function () use ($work): void {
+            $failures = $this->lockLease($work);
+            if ($failures === null) {
+                return;
+            }
+            $next = min(self::MAX_FAILURES, $failures + 1);
+            $this->sql->execute(<<<'SQL'
+                UPDATE work_schedule SET ready_at = work_time() + ?, failures = ?, lease = NULL
+                WHERE kind = ? AND subject = ? AND lease = ? AND ready_at > work_time()
+                SQL, [self::retryDelay($next), $next, $work['kind'], $work['subject'], $work['lease']]);
+        });
+    }
+
+    /** Read failures under the row lock. The expiry UPDATE still gets a fresh clock after any wait. */
+    private function lockLease(array $work): ?int
+    {
+        $row = $this->sql->one('SELECT failures FROM work_schedule
             WHERE kind = ? AND subject = ? AND lease = ? FOR UPDATE',
-            [$work['kind'], $work['subject'], $work['lease']]) !== null;
+            [$work['kind'], $work['subject'], $work['lease']]);
+
+        return $row['failures'] ?? null;
     }
 }

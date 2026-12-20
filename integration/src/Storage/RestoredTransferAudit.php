@@ -19,6 +19,9 @@ use P5ych0\GamePlayer\Transfer\TransferStatus;
 /** Offline control for a restored database. Never call this full-history audit on the request path. */
 final readonly class RestoredTransferAudit
 {
+    // Allow one tick of the whole-second PostgreSQL scheduler clock across a restore.
+    private const int CLOCK_SKEW_SECONDS = 1;
+
     public function __construct(private PgUnit $unit)
     {
     }
@@ -28,6 +31,7 @@ final readonly class RestoredTransferAudit
     {
         $this->unit->readSnapshot(function (): void {
             $sql = new Sql($this->unit);
+            $now = $sql->one('SELECT work_time() AS now')['now'];
             if ($sql->one("SELECT 1 FROM player_records WHERE kind = 'account'
                 AND player_id IS DISTINCT FROM document::json->>'player_id' LIMIT 1") !== null) {
                 throw new DomainException('Invalid restored account owner projection.');
@@ -49,7 +53,7 @@ final readonly class RestoredTransferAudit
             while (($batch = $sql->rows('FETCH FORWARD 256 FROM restored_transfers')) !== []) {
                 foreach ($batch as $row) {
                     $pending = $this->checkTransfer($row);
-                    $this->checkOutbox($row, $pending);
+                    $this->checkOutbox($row, $pending, $now);
                 }
             }
             $this->verifyPostings($sql);
@@ -59,7 +63,7 @@ final readonly class RestoredTransferAudit
     /** Check both directions. An orphan hold or a terminal posting cannot disappear from the receipt. */
     private function verifyPostings(Sql $sql): void
     {
-        $sql->execute(<<<'SQL'
+        $sql->execute(sprintf(<<<'SQL'
             DECLARE restored_postings NO SCROLL CURSOR FOR
             SELECT t.document AS transfer, receipt.ordinal, j.id,
                 CASE WHEN j.document IS JSON OBJECT WITH UNIQUE KEYS THEN j.document END AS journal
@@ -70,9 +74,9 @@ final readonly class RestoredTransferAudit
                 SELECT id, document FROM player_records
                 -- Independent MoneyBook entries may reuse the type or a similar ID without a provider operation.
                 WHERE kind = 'journal' AND id ~ '^transfer-(withdrawal-(hold|succeeded|failed)|top-up-succeeded)-[0-9a-f]{64}$'
-                    AND document::json #>> '{entry,correlations,operation_id}' IS NOT NULL
+                    AND %s::json #>> '{entry,correlations,operation_id}' IS NOT NULL
             ) j ON j.id = receipt.id
-            SQL);
+            SQL, RestoreJson::SAFE));
         while (($batch = $sql->rows('FETCH FORWARD 256 FROM restored_postings')) !== []) {
             foreach ($batch as $row) {
                 $this->checkPosting($row);
@@ -96,21 +100,8 @@ final readonly class RestoredTransferAudit
             || ($journal['fingerprint'] ?? null) !== $expected->fingerprint()) {
             throw new DomainException('Transfer receipt does not match the original posting.');
         }
-        $this->checkFields($expected->toArray(), $entry);
-    }
-
-    /** Preserve list order and scalar types while accepting reordered JSON object fields. */
-    private function checkFields(array $expected, array $actual): void
-    {
-        if (count($expected) !== count($actual)) {
-            throw new DomainException('Invalid restored transfer posting shape.');
-        }
-        foreach ($expected as $key => $value) {
-            if (is_array($value) && is_array($actual[$key] ?? null)) {
-                $this->checkFields($value, $actual[$key]);
-            } elseif (!array_key_exists($key, $actual) || $value !== $actual[$key]) {
-                throw new DomainException('Restored posting differs from the original transfer.');
-            }
+        if (!RestoredFields::match($expected->toArray(), $entry)) {
+            throw new DomainException('Restored posting differs from the original transfer.');
         }
     }
 
@@ -173,7 +164,7 @@ final readonly class RestoredTransferAudit
         }
     }
 
-    private function checkOutbox(array $row, bool $pending): void
+    private function checkOutbox(array $row, bool $pending, int $now): void
     {
         $work = $this->document($row, 'outbox');
         if (($work['operation_id'] ?? null) !== $row['id'] || ($work['complete'] ?? null) !== !$pending
@@ -185,18 +176,40 @@ final readonly class RestoredTransferAudit
                 throw new DomainException('Invalid restored transfer outbox counter or deadline.');
             }
         }
-        // Only a host claim or its retry backoff may temporarily override the outbox trigger.
-        if ($pending && ($row['failures'] < 0 || $row['ready_at'] < 0
-            || ($row['lease'] !== null && preg_match('/\A[0-9a-f]{32}\z/', $row['lease']) !== 1)
-            || ($row['lease'] === null && $row['failures'] === 0
-                && $row['ready_at'] !== max($work['due_at'], $work['lease_until'])))) {
-            throw new DomainException('Restored transfer schedule differs from its outbox.');
-        }
         // A terminal confirmation can commit before its worker releases the lease.
         $token = $work['lease_token'] ?? null;
         if (!array_key_exists('lease_token', $work) || ($token === null) !== ($work['lease_until'] === 0)
             || ($token !== null && (!is_string($token) || preg_match('/\A[0-9a-f]{32}\z/', $token) !== 1 || $work['attempts'] === 0))) {
             throw new DomainException('Invalid restored transfer outbox lease.');
+        }
+        if ($pending && $work['attempts'] === PHP_INT_MAX) {
+            throw new DomainException('Restored outbox cannot issue another delivery attempt.');
+        }
+        if ($pending) {
+            $this->checkSchedule($row, max($work['due_at'], $work['lease_until']), $now);
+        }
+    }
+
+    private function checkSchedule(array $row, int $due, int $now): void
+    {
+        $claimed = $row['lease'] !== null;
+        $failures = $row['failures'];
+        $override = $claimed || $failures > 0;
+        $latest = $now + self::CLOCK_SKEW_SECONDS;
+        // An outbox write resets both overrides. Only already eligible work could have been claimed.
+        if ($failures < 0 || $row['ready_at'] < 0
+            || ($claimed && preg_match('/\A[0-9a-f]{32}\z/', $row['lease']) !== 1)
+            || (!$override && $row['ready_at'] !== $due)
+            || ($override && $due > $latest)) {
+            throw new DomainException('Restored transfer schedule differs from its outbox.');
+        }
+        if (!$override) {
+            return;
+        }
+        // Reclaiming a failed job keeps its failure count but replaces the backoff with a short lease.
+        $delay = $claimed ? WorkSchedule::LEASE_SECONDS : WorkSchedule::retryDelay($failures);
+        if ($row['ready_at'] > $latest + $delay) {
+            throw new DomainException('Restored transfer schedule exceeds its allowed delay.');
         }
     }
 

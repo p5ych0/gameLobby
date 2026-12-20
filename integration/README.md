@@ -156,7 +156,7 @@ The host must restore an eligible blocked profile to active for a new
 withdrawal. Repeated closure requests never transfer funds. See
 [profile recovery](docs/WAITING.md) for the additional host checks. Before
 resuming service after a restore, run the
-[transfer, outbox and ledger checks](docs/PLAYER-READS.md#verifying-a-restored-database-before-opening-the-service).
+[offline database consistency checks](docs/PLAYER-READS.md#verifying-a-restored-database-before-opening-the-service).
 
 Do not register `Application`, a live `PgUnit`, authenticated contexts or mutable game
 instances as Octane singletons. Connections and adapters are request/job scoped. The

@@ -12,12 +12,13 @@ use P5ych0\GamePlayer\Identity\ParticipationId;
 use P5ych0\GamePlayer\Identity\PlayerId;
 use P5ych0\GamePlayer\Profile\ProfileRepository;
 use P5ych0\GamePlayer\Profile\ProfileStatus;
+use P5ych0\GamePlayer\Storage\OrderedJournalSource;
 use P5ych0\GamePlayer\Storage\PendingTopUpSource;
 use P5ych0\GamePlayer\Storage\PlayerStore;
 use P5ych0\GamePlayer\Storage\RecordKind;
 use P5ych0\GamePlayer\Support\ScalarData;
 
-final readonly class PgPlayerStore implements PlayerStore, PendingTopUpSource
+final readonly class PgPlayerStore implements PlayerStore, PendingTopUpSource, OrderedJournalSource
 {
     private Sql $sql;
     private PgHistory $history;
@@ -198,6 +199,60 @@ final readonly class PgPlayerStore implements PlayerStore, PendingTopUpSource
             SQL, [$now, $limit]);
 
         return array_column($rows, 'id');
+    }
+
+    public function orderedJournal(): iterable
+    {
+        if (!$this->unit->active() || $this->unit->writing()) {
+            throw new DomainException('Ordered journal reads require a read snapshot.');
+        }
+        // A malformed sequence must reach validation without an unsafe bigint cast.
+        $this->sql->execute(sprintf(<<<'SQL'
+            DECLARE audit_journal NO SCROLL CURSOR FOR
+            WITH source AS (
+                SELECT id, document, %s AS searchable FROM player_records WHERE kind = 'journal'
+            ), postings AS MATERIALIZED (
+                SELECT id, document, CASE WHEN searchable IS JSON OBJECT WITH UNIQUE KEYS
+                    THEN CASE WHEN json_typeof(searchable::json #> '{entry,lines}') = 'array'
+                        THEN (searchable::json->'sequence')::text END END AS token
+                FROM source
+            )
+            SELECT id, CASE WHEN token IS NOT NULL THEN document END AS document FROM postings
+            ORDER BY CASE WHEN token ~ '^[1-9][0-9]{0,18}$' THEN token::numeric END NULLS FIRST
+            SQL, RestoreJson::SAFE));
+        $previous = 0;
+        while (($rows = $this->sql->rows('FETCH FORWARD 256 FROM audit_journal')) !== []) {
+            foreach ($rows as $row) {
+                $record = $this->posting($row);
+                if ($record['sequence'] <= $previous) {
+                    throw new DomainException('Expected a unique positive journal sequence.');
+                }
+                $previous = $record['sequence'];
+                yield $row['id'] => $record;
+            }
+        }
+        $this->sql->execute('CLOSE audit_journal');
+    }
+
+    private function posting(array $row): array
+    {
+        $record = json_decode($row['document'] ?? '', true, 64);
+        $entry = $record['entry'] ?? null;
+        if (!is_int($record['sequence'] ?? null) || ($entry['id'] ?? null) !== $row['id']
+            || !is_string($entry['asset_id'] ?? null) || !is_string($entry['type'] ?? null)
+            || !is_int($entry['timestamp'] ?? null) || !is_array($entry['correlations'] ?? null)
+            || !is_array($entry['lines'] ?? null)) {
+            throw new DomainException('Malformed journal record.');
+        }
+        foreach ($entry['lines'] as $line) {
+            if (!is_array($line) || !array_key_exists('player_id', $line)
+                || ($line['player_id'] !== null && !is_string($line['player_id']))
+                || !is_string($line['bucket'] ?? null) || !is_int($line['delta'] ?? null)) {
+                throw new DomainException('Malformed journal line.');
+            }
+        }
+
+        return $record;
     }
 
     public function nextSequence(): int

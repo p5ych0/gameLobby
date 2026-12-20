@@ -30,10 +30,17 @@ final readonly class PgHistory
             $this->sql->execute('INSERT INTO player_history
                 (kind, id, player_id, occurred_at, sequence_no, event_type, engine_id, match_id, profile, asset_id, document)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                [$kind->value, $key, (string) $owner, $row['timestamp'], $row['sequence'], $this->filterKey($row['type']),
-                    $this->filterKey($row['engine_id']), $this->filterKey($row['match_id']), $this->filterKey($row['profile'] ?? null),
-                    $this->filterKey($row['asset_id']), json_encode($row, JSON_THROW_ON_ERROR)]);
+                [...array_values($this->columns($kind, $key, (string) $owner, $row)), json_encode($row, JSON_THROW_ON_ERROR)]);
         }
+    }
+
+    public function columns(RecordKind $kind, string $key, string $owner, array $row): array
+    {
+        return ['kind' => $kind->value, 'id' => $key, 'player_id' => $owner,
+            'occurred_at' => $row['timestamp'], 'sequence_no' => $row['sequence'],
+            'event_type' => $this->filterKey($row['type']), 'engine_id' => $this->filterKey($row['engine_id']),
+            'match_id' => $this->filterKey($row['match_id']), 'profile' => $this->filterKey($row['profile'] ?? null),
+            'asset_id' => $this->filterKey($row['asset_id'])];
     }
 
     public function complete(string $key, array $data): void
