@@ -173,6 +173,15 @@ audit as part of an HTTP request.
     Card completion status must agree with the outcome. For archived card
     plans each player's exact score components must agree in value and
     multiplicity. Standalone histories need no hosted plan.
+
+    For each completed job validated against the table archive, the same
+    cursor looks up the historical session separately by session ID and
+    match ID. Both may be absent after checkpoint cleanup. If either exists,
+    both keys must identify one row on the archived table. This also applies
+    to cancellations and score-only matches. Later matches on the same table
+    have their own identities. The check reads the links only, without
+    loading historical checkpoint contents. A conflicting link stops the
+    offline command at the `cards` stage before writers and workers may start.
 12. `LedgerAudit` independently validates fingerprints, reconstructed balances
    and promised credit. All checks use local data and never repair it.
 

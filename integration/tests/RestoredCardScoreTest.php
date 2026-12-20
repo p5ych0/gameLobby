@@ -26,6 +26,7 @@ final class RestoredCardScoreTest extends IntegrationTestCase
     use RestoreChecks;
 
     private const string DIFFERENT = 'Card game scores differ from the archived plan.';
+    private const string SESSION = 'Retained card session differs from the archived plan.';
 
     public function testExtraScoreHasNoSourceInArchivedPlan(): void
     {
@@ -186,7 +187,7 @@ final class RestoredCardScoreTest extends IntegrationTestCase
             $game['start'][$mutation] = 'other';
             $this->replace($key, $game);
         }
-        $this->invalid();
+        $this->invalid($mutation === 'wrong session' ? self::SESSION : self::DIFFERENT);
     }
 
     public function testHistoricalCheckpointsCanBeRemovedWithoutLosingArchivedScores(): void
@@ -195,6 +196,25 @@ final class RestoredCardScoreTest extends IntegrationTestCase
         $this->valid();
         self::assertSame(1, $this->app->unit->connection()->exec('DELETE FROM game_sessions'));
         $this->valid();
+    }
+
+    public static function sessionConflicts(): array
+    {
+        return [
+            'score only' => [false, "UPDATE game_sessions SET match_id = 'different-match'"],
+            'cancelled without points or entries' => [true, "UPDATE game_sessions SET table_id = 'table-spare'"],
+        ];
+    }
+
+    #[DataProvider('sessionConflicts')]
+    public function testArchiveSessionChecksDoNotDependOnMoneyOrScores(bool $cancel, string $sql): void
+    {
+        $match = $this->trainer($cancel);
+        $this->scenario->add('spare');
+        self::assertTrue($this->app->settlements->run($match)['complete']);
+        $this->valid();
+        self::assertSame(1, $this->app->unit->connection()->exec($sql));
+        $this->invalid(self::SESSION);
     }
 
     private function trainer(bool $cancel): string
@@ -255,10 +275,10 @@ final class RestoredCardScoreTest extends IntegrationTestCase
         $this->acceptRestore((new RestoredDatabaseAudit($this->app->unit))->verify(...));
     }
 
-    private function invalid(): void
+    private function invalid(string $message = self::DIFFERENT): void
     {
         $this->acceptRestore((new RestoredHistoryAudit($this->app->unit))->verify(...));
-        $this->rejectRestore((new RestoredDatabaseAudit($this->app->unit))->verify(...), self::DIFFERENT);
-        $this->rejectRestore((new RestoredCardHistoryAudit($this->app->unit))->verify(...), self::DIFFERENT);
+        $this->rejectRestore((new RestoredDatabaseAudit($this->app->unit))->verify(...), $message);
+        $this->rejectRestore((new RestoredCardHistoryAudit($this->app->unit))->verify(...), $message);
     }
 }

@@ -45,15 +45,15 @@ final class RestoredCardScores
         }
     }
 
-    public function check(array $game, ?string $session): void
+    public function check(array $game): void
     {
         $start = $game['start'] ?? null;
         $player = $start['player_id'] ?? null;
         $finish = $game['finish'];
         $match = $this->plan->match;
         if (!is_string($player) || $match->matchId !== $this->matchId || ($start['match_id'] ?? null) !== $match->matchId
-            || ($session !== null && $session !== $match->sessionId) || ($start['room_id'] ?? null) !== $this->room
-            || ($start['item_id'] ?? null) !== $this->item || ($start['lobby_id'] ?? null) !== $this->lobby
+            || ($start['room_id'] ?? null) !== $this->room || ($start['item_id'] ?? null) !== $this->item
+            || ($start['lobby_id'] ?? null) !== $this->lobby
             || ($start['engine']['instance_id'] ?? null) !== $match->tableId || ($start['profile'] ?? null) !== $match->profile
             || ($start['started_at'] ?? null) !== $match->startedAt || ($finish['finished_at'] ?? null) !== $this->plan->completedAt
             || ($finish['outcome'] ?? null) !== $this->plan->outcome || !is_array($finish['scores'] ?? null)) {
