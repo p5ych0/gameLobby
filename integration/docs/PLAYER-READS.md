@@ -118,7 +118,7 @@ The harness creates a fresh test setup and resets fixtures.
 
 Discard old database sessions, including any cached sequence blocks. Verify
 the database clock before starting. Keep the database quiescent until all
-seven stages succeed. Each stage runs in its own read-only repeatable-read
+eleven stages succeed. Each stage runs in its own read-only repeatable-read
 transaction. Sequence state is outside MVCC. Never run the full restore
 audit as part of an HTTP request.
 
@@ -152,7 +152,20 @@ audit as part of an HTTP request.
 6. `RestoredParticipationAudit` checks profiles and permanent match bindings
    for free and paid games. Paid results must agree with the actual reserve,
    settlement, payout and journal references.
-7. `LedgerAudit` independently validates fingerprints, reconstructed balances
+7. `RestoredSessionAudit` checks current private checkpoint ownership, revision
+   and structural readability, table metadata, public listings and bank identity.
+   Detached historical sessions are allowed. Table and session revisions advance
+   independently. This does not prove every possible future engine action.
+8. `RestoredSettlementAudit` pairs current and archived plans with placement,
+   jobs, original player starts and dispatch rows. Only incomplete settlements
+   need a queue entry. Leasing and retry limits use the worker's own rules.
+9. `RestoredMaintenanceAudit` checks maintenance eligibility and seat deadlines.
+   Early wakeups and overdue work are allowed. A later eligible retry or a live
+   lease is distinct from an ordinary preventive check.
+10. `RestoredCardHistoryAudit` checks the reverse link from paid player results
+    and settled reservations to personal game history, excluding bank payouts.
+    Card completion status must agree with the outcome.
+11. `LedgerAudit` independently validates fingerprints, reconstructed balances
    and promised credit. All checks use local data and never repair it.
 
 Require exit code zero before resuming service. On failure keep the service

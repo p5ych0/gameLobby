@@ -23,4 +23,4 @@ try {
     fwrite(STDERR, "Restore rejected during $phase: " . $error::class . "\n");
     exit(1);
 }
-echo "Restored sequence, transfers, outbox, provider claims, history, reservations, participations and ledger verified.\n";
+echo "Restored sequence, transfers, outbox, provider claims, history, reservations, participations, tables, sessions, schedules, card history and ledger verified.\n";

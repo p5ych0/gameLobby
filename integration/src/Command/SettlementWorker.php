@@ -34,8 +34,7 @@ final readonly class SettlementWorker
                 return ['matchId' => $matchId, 'complete' => true];
             }
             $plan = $table->settlement();
-            if ($plan === null || $plan->match->matchId !== $matchId || $plan->fingerprint() !== $job['fingerprint']
-                || json_encode($plan->toArray(), JSON_THROW_ON_ERROR) !== $job['plan']) {
+            if ($plan === null || !SettlementJobs::matches($plan, $job)) {
                 throw new DomainException('The durable job differs from the validated final table result.');
             }
             $this->cards->locks->acquire($table);

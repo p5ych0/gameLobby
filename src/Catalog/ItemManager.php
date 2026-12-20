@@ -35,7 +35,7 @@ final readonly class ItemManager
             $item = new RoomItem($id, $roomId, $instanceId, $terms, ItemStatus::Reserved, false);
             $this->quotas->check($room->policy, [...$this->repository->items($roomId), $item], false);
             $this->repository->store->insert(RecordKind::Item, $id->value, $item->toArray());
-            $placement = hash('sha256', json_encode([$spec->engineId, $instanceId->value], JSON_THROW_ON_ERROR));
+            $placement = RoomItem::placementKey($spec->engineId, $instanceId->value);
             $this->repository->store->insert(RecordKind::Placement, $placement, ['item' => $id->value]);
             $this->engines->provider($spec->engineId)->create($terms, $instanceId);
             $this->repository->saveItem($item->revise(ItemStatus::Active, true), 0);

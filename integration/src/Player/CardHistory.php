@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace P5ych0\GameIntegration\Player;
 
 use DomainException;
+use P5ych0\CardGames\Table\MatchContext;
 use P5ych0\CardGames\Table\Seat;
 use P5ych0\CardGames\Table\SettlementPlan;
 use P5ych0\CardGames\Table\Table;
@@ -42,6 +43,11 @@ final readonly class CardHistory
         }
     }
 
+    public static function status(string $outcome): GameHistoryStatus
+    {
+        return $outcome === 'cancelled' ? GameHistoryStatus::Cancelled : GameHistoryStatus::Completed;
+    }
+
     public function finish(Table $table, SettlementPlan $plan): void
     {
         $entries = [];
@@ -55,7 +61,7 @@ final readonly class CardHistory
             $paid = $plan->mode === TableMode::ProfileReserved;
             $returned = $paid ? new Amount(new AssetId($entries[$seat->playerId]->returned->asset), $entries[$seat->playerId]->returned->units) : null;
             $ledger = $paid ? $this->players->read(RecordKind::Settlement, $start->engine->matchKey($start->matchId))['ledger_entries'] : [];
-            $status = $plan->outcome === 'cancelled' ? GameHistoryStatus::Cancelled : GameHistoryStatus::Completed;
+            $status = self::status($plan->outcome);
             $this->history->finish($start, new GameFinish($plan->completedAt, $plan->outcome, $status, $returned,
                 $this->scores($plan, $seat->playerId), array_values($ledger)));
         }
@@ -68,11 +74,17 @@ final readonly class CardHistory
             [$table->id]) ?? throw new DomainException('The table has no catalogue placement.');
         $room = $this->sql->one("SELECT document FROM catalog_records WHERE kind = 'room' AND id = ?", [$placement['room_id']]);
         $roomData = json_decode($room['document'], true, 64, JSON_THROW_ON_ERROR);
-        $buyIn = $table->config()->funding->mode === TableMode::ProfileReserved ? (new Assets())->whole(new AssetId('CHIP'), $seat->buyIn) : null;
 
-        return new GameStart(new EngineReference('cards', $table->id), $match->context->matchId, $match->context->profile,
-            new PlayerId($seat->playerId), new ParticipationId($seat->participationId), $match->context->startedAt, $buyIn,
+        return self::gameStart($match->context, $table->config()->funding->mode, $seat,
             $roomData['lobby'], $placement['room_id'], $placement['id']);
+    }
+
+    public static function gameStart(MatchContext $match, TableMode $mode, Seat $seat, string $lobby, string $room, string $item): GameStart
+    {
+        $buyIn = $mode === TableMode::ProfileReserved ? (new Assets())->whole(new AssetId('CHIP'), $seat->buyIn) : null;
+
+        return new GameStart(new EngineReference('cards', $match->tableId), $match->matchId, $match->profile,
+            new PlayerId($seat->playerId), new ParticipationId($seat->participationId), $match->startedAt, $buyIn, $lobby, $room, $item);
     }
 
     private function scores(SettlementPlan $plan, string $player): array

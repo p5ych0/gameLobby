@@ -30,7 +30,7 @@ final readonly class SessionRows
             throw new DomainException('The private session does not belong to this table and match.');
         }
         $checkpoint = json_decode($row['checkpoint'], true, 64, JSON_THROW_ON_ERROR);
-        if ($checkpoint['revision'] !== (int) $row['revision']) {
+        if (($checkpoint['revision'] ?? null) !== (int) $row['revision']) {
             throw new DomainException('Session metadata differs from its exact checkpoint.');
         }
         $table['match']['session'] = $checkpoint;

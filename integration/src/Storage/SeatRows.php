@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace P5ych0\GameIntegration\Storage;
 
+use Closure;
 use P5ych0\CardGames\Table\Table;
 use P5ych0\CardGames\Table\TableStatus;
 
@@ -29,24 +30,13 @@ final readonly class SeatRows
 
     private function schedule(Table $table): void
     {
-        if ($table->seats() === [] || !in_array($table->status(), [TableStatus::Waiting, TableStatus::Running, TableStatus::Paused], true)) {
+        if (!self::needsMaintenance($table->status(), $table->seats())) {
             $this->sql->execute("DELETE FROM work_schedule WHERE kind = 'maintenance' AND subject = ?", [$table->id]);
 
             return;
         }
-        $deadlines = [];
-        foreach ($table->seats() as $seat) {
-            if ($table->status() === TableStatus::Waiting) {
-                $deadlines[] = $seat->reservation?->request->expiresAt;
-                $deadlines[] = $seat->confirmationUntil;
-                $deadlines[] = $seat->disconnectedUntil;
-            } elseif ($table->status() === TableStatus::Running && $seat->disconnectedUntil !== null
-                && !$table->match()->timeoutProcessed($seat->playerId, $seat->disconnectedUntil)) {
-                $deadlines[] = $seat->disconnectedUntil;
-            }
-        }
-        $times = array_filter($deadlines, static fn (?int $time): bool => $time !== null);
-        $deadline = $times === [] ? null : min($times);
+        $deadline = self::deadline($table->status(), $table->seats(),
+            static fn (string $player, int $time): bool => $table->match()->timeoutProcessed($player, $time));
         // A simultaneous access change or interrupted job may need an earlier check.
         $this->sql->execute(<<<'SQL'
             INSERT INTO work_schedule(kind, subject, ready_at, deadline)
@@ -54,5 +44,28 @@ final readonly class SeatRows
             ON CONFLICT (kind, subject) DO UPDATE SET deadline = EXCLUDED.deadline, lease = NULL, failures = 0,
                 ready_at = least(work_schedule.ready_at, EXCLUDED.ready_at, CASE WHEN work_schedule.lease IS NOT NULL THEN work_time() END)
             SQL, [$table->id, $table->id, $deadline, $deadline]);
+    }
+
+    public static function needsMaintenance(TableStatus $status, array $seats): bool
+    {
+        return $seats !== [] && in_array($status, [TableStatus::Waiting, TableStatus::Running, TableStatus::Paused], true);
+    }
+
+    public static function deadline(TableStatus $status, array $seats, Closure $processed): ?int
+    {
+        $deadlines = [];
+        foreach ($seats as $seat) {
+            if ($status === TableStatus::Waiting) {
+                $deadlines[] = $seat->reservation?->request->expiresAt;
+                $deadlines[] = $seat->confirmationUntil;
+                $deadlines[] = $seat->disconnectedUntil;
+            } elseif ($status === TableStatus::Running && $seat->disconnectedUntil !== null
+                && !$processed($seat->playerId, $seat->disconnectedUntil)) {
+                $deadlines[] = $seat->disconnectedUntil;
+            }
+        }
+        $times = array_filter($deadlines, static fn (?int $time): bool => $time !== null);
+
+        return $times === [] ? null : min($times);
     }
 }

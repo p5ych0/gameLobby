@@ -91,10 +91,10 @@ final readonly class CardFunding implements ReservationPort
 
     public function settle(SettlementPlan $plan): void
     {
-        (new Settlements($this->store, clock: $this->clock))->settle($this->result($plan));
+        (new Settlements($this->store, clock: $this->clock))->settle(self::result($plan));
     }
 
-    public function result(SettlementPlan $plan): MatchSettlement
+    public static function result(SettlementPlan $plan): MatchSettlement
     {
         $payouts = array_map(static fn (SettlementEntry $entry): Payout => new Payout(new ReservationId($entry->reservationId),
             new PlayerId($entry->playerId), new ParticipationId($entry->participationId),

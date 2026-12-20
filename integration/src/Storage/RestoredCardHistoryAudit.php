@@ -1,0 +1,75 @@
+<?php
+
+declare(strict_types=1);
+
+namespace P5ych0\GameIntegration\Storage;
+
+use DomainException;
+use P5ych0\GameIntegration\Player\CardHistory;
+
+/** Check the reverse links after validating the underlying reservations, payouts and projections. */
+final readonly class RestoredCardHistoryAudit
+{
+    private const string MISSING = 'Settled card participation has no matching game history.';
+    private const string STATUS = 'Card game status differs from its outcome.';
+
+    private const string PARTICIPATIONS = <<<'SQL'
+        DECLARE restored_card_history NO SCROLL CURSOR FOR
+        WITH payouts AS (
+            SELECT s.instance_id, s.match_id, p->>'reservation_id' AS reservation_id,
+                p->>'participation_id' AS participation_id, p->>'player_id' AS player_id,
+                s.document::json #>> '{result,outcome}' AS outcome
+            FROM player_records s CROSS JOIN LATERAL json_array_elements(s.document::json #> '{result,payouts}') p
+            WHERE s.kind = 'settlement' AND s.engine_id = 'cards' AND p->>'role' = 'player'
+        ), settled AS (
+            SELECT id AS reservation_id, instance_id, match_id, participation_id, player_id
+            FROM player_records WHERE kind = 'reserve' AND engine_id = 'cards' AND role = 'player' AND state = 'settled'
+        ), games AS (
+            SELECT id, instance_id, match_id, participation_id, player_id, document
+            FROM player_records WHERE kind = 'game' AND engine_id = 'cards'
+        )
+        SELECT r.reservation_id AS reserve, p.reservation_id AS payout, p.outcome,
+            g.document, h.event_type
+        FROM settled r FULL JOIN payouts p USING (reservation_id, instance_id, match_id, participation_id, player_id)
+        FULL JOIN games g USING (instance_id, match_id, participation_id, player_id)
+        -- The game key includes the raw match ID. RestoredHistoryAudit checks the encoded history filters.
+        LEFT JOIN player_history h ON h.kind = 'game' AND h.id = g.id AND h.player_id = g.player_id
+            AND h.engine_id = 'cards'
+        SQL;
+
+    public function __construct(private PgUnit $unit)
+    {
+    }
+
+    public function verify(): void
+    {
+        $this->unit->readSnapshot(function (): void {
+            $sql = new Sql($this->unit);
+            $sql->execute(self::PARTICIPATIONS);
+            while (($rows = $sql->rows('FETCH FORWARD 256 FROM restored_card_history')) !== []) {
+                foreach ($rows as $row) {
+                    $this->check($row);
+                }
+            }
+        });
+    }
+
+    private function check(array $row): void
+    {
+        $game = json_decode($row['document'] ?? '', true, 64);
+        $finish = $game['finish'] ?? null;
+        $paid = $finish !== null && isset($game['start']['buy_in']);
+        if ($row['event_type'] === null || !is_array($game) || !array_key_exists('finish', $game)
+            || $paid !== ($row['reserve'] !== null) || $paid !== ($row['payout'] !== null)) {
+            throw new DomainException(self::MISSING);
+        }
+        if ($finish === null) {
+            return;
+        }
+        $outcome = $paid ? $row['outcome'] : ($finish['outcome'] ?? null);
+        if (!is_string($outcome) || ($finish['outcome'] ?? null) !== $outcome
+            || ($finish['status'] ?? null) !== CardHistory::status($outcome)->value || $row['event_type'] !== $finish['status']) {
+            throw new DomainException(self::STATUS);
+        }
+    }
+}

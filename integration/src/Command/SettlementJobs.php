@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace P5ych0\GameIntegration\Command;
 
 use DomainException;
+use P5ych0\CardGames\Table\SettlementPlan;
 use P5ych0\CardGames\Table\Table;
 use P5ych0\GameIntegration\Storage\PgUnit;
 use P5ych0\GameIntegration\Storage\Sql;
@@ -38,6 +39,14 @@ final readonly class SettlementJobs
     public function get(string $matchId): array
     {
         return $this->sql->one('SELECT * FROM settlement_jobs WHERE match_id = ?', [$matchId]) ?? throw new DomainException('Unknown settlement job.');
+    }
+
+    /** The worker compares the exact serialized plan as well as its digest. */
+    public static function matches(SettlementPlan $plan, array $job): bool
+    {
+        return $plan->match->matchId === $job['match_id'] && $plan->match->tableId === $job['table_id']
+            && $plan->fingerprint() === $job['fingerprint']
+            && json_encode($plan->toArray(), JSON_THROW_ON_ERROR) === $job['plan'];
     }
 
     public function complete(string $matchId): void

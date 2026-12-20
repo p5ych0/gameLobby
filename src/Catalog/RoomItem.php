@@ -24,6 +24,11 @@ final readonly class RoomItem
             $status, $accepting, $pending, $this->revision + 1);
     }
 
+    public static function placementKey(string $engine, string $instance): string
+    {
+        return hash('sha256', json_encode([$engine, $instance], JSON_THROW_ON_ERROR));
+    }
+
     public function toArray(): array
     {
         return ['id' => $this->id->value, 'room' => $this->roomId->value, 'instance' => $this->instanceId->value,

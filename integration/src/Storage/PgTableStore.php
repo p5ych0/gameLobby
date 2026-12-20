@@ -87,12 +87,17 @@ final readonly class PgTableStore implements TableStore
         return $this->codec->decode($this->sessions->restore($data, $row));
     }
 
+    public static function bankId(Table $table): ?string
+    {
+        return $table->config()->profile === 'blackjack' ? HouseAccount::forOwner($table->ownerId) : null;
+    }
+
     public function insert(Table $table): void
     {
         $this->unit->requireWrite();
         $this->unit->lock('table', $table->id);
         $data = $table->toArray();
-        $bank = $table->config()->profile === 'blackjack' ? HouseAccount::forOwner($table->ownerId) : null;
+        $bank = self::bankId($table);
         (new PgPlayerStore($this->unit))->requireActiveOwner($table->ownerId, $bank);
         $this->sql->execute('INSERT INTO game_tables (id, owner_id, bank_id, revision, status, match_id, session_id, listing, document)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [$table->id, $table->ownerId, $bank, ...$this->fields($data, $table)]);
