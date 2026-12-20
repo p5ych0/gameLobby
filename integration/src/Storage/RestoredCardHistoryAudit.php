@@ -12,6 +12,7 @@ final readonly class RestoredCardHistoryAudit
 {
     private const string MISSING = 'Settled card participation has no matching game history.';
     private const string STATUS = 'Card game status differs from its outcome.';
+    private const string SESSION = 'Retained card session differs from the archived plan.';
 
     private const string PARTICIPATIONS = <<<'SQL'
         DECLARE restored_card_history NO SCROLL CURSOR FOR
@@ -30,7 +31,7 @@ final readonly class RestoredCardHistoryAudit
         )
         SELECT r.reservation_id AS reserve, p.reservation_id AS payout, p.outcome, g.document, h.event_type,
             COALESCE(g.match_id, r.match_id, p.match_id) COLLATE "C" AS match_key, false AS archived,
-            s.id AS session_id, NULL AS room_id, NULL AS item_id, NULL AS lobby_id
+            s.id IS NOT NULL AS hosted, NULL AS room_id, NULL AS item_id, NULL AS lobby_id, false AS session_conflict
         FROM settled r FULL JOIN payouts p USING (reservation_id, instance_id, match_id, participation_id, player_id)
         FULL JOIN games g USING (instance_id, match_id, participation_id, player_id)
         LEFT JOIN game_sessions s ON s.match_id = g.match_id AND s.table_id = g.instance_id
@@ -39,8 +40,13 @@ final readonly class RestoredCardHistoryAudit
             AND h.engine_id = 'cards'
         -- Stream each validated plan once, even if all its player records disappeared.
         UNION ALL
-        SELECT NULL, NULL, NULL, j.plan, NULL, j.match_id, true, NULL, j.room_id, j.item_id, c.document::json->>'lobby'
+        SELECT NULL, NULL, NULL, j.plan, NULL, j.match_id, true, true, j.room_id, j.item_id, c.document::json->>'lobby',
+            by_match.id IS DISTINCT FROM by_session.id OR (by_match.id IS NOT NULL AND by_match.table_id <> j.table_id)
         FROM settlement_jobs j LEFT JOIN catalog_records c ON c.kind = 'room' AND c.id = j.room_id
+        -- Each key is unique. Both misses allow pruning. Otherwise they must find one row on the archived table.
+        LEFT JOIN game_sessions by_match ON by_match.match_id = j.match_id
+        LEFT JOIN game_sessions by_session ON by_session.id =
+            CASE WHEN j.plan IS JSON OBJECT THEN j.plan::json #>> '{match,session_id}' END
         WHERE j.complete
         ORDER BY match_key, archived DESC
         SQL;
@@ -64,13 +70,16 @@ final readonly class RestoredCardHistoryAudit
                     if ($row['archived']) {
                         $archive = new RestoredCardScores($row['match_key'], $row['document'],
                             $row['room_id'], $row['item_id'], $row['lobby_id']);
+                        if ($row['session_conflict']) {
+                            throw new DomainException(self::SESSION);
+                        }
                     } else {
                         $game = $this->check($row);
                         // A retained session identifies the hosted match even if both copies of its plan were lost.
-                        if ($archive === null && $row['session_id'] !== null && $game['finish'] !== null) {
+                        if ($archive === null && $row['hosted'] && $game['finish'] !== null) {
                             throw new DomainException(RestoredCardScores::DIFFERENT);
                         }
-                        $archive?->check($game, $row['session_id']);
+                        $archive?->check($game);
                     }
                 }
             }
