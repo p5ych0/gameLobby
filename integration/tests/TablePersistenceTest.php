@@ -5,18 +5,68 @@ declare(strict_types=1);
 namespace P5ych0\GameIntegration\Tests;
 
 use DomainException;
+use PDO;
+use PDOStatement;
+use P5ych0\GameIntegration\Application;
 use P5ych0\GameIntegration\Command\CommandEnvelope;
 use P5ych0\GameIntegration\Command\CommandKind;
+use P5ych0\GameIntegration\Demo\Scenario;
+use P5ych0\GameIntegration\Storage\Connection;
 use P5ych0\GameIntegration\Tests\Support\CommandData;
 use P5ych0\GameIntegration\Tests\Support\DatabaseDigest;
 use P5ych0\GameIntegration\Tests\Support\IntegrationTestCase;
+use P5ych0\GameIntegration\Tests\Support\PlacementReadBarrierStatement;
 use P5ych0\GameIntegration\Tests\Support\RaceChild;
+use P5ych0\GameLobby\Catalog\PlacementView;
+use P5ych0\GameLobby\Identity\ItemId;
 use P5ych0\GamePlayer\Identity\OperationId;
 use P5ych0\GamePlayer\Identity\PlayerId;
 use P5ych0\GamePlayer\Profile\PlayerContext;
 
 final class TablePersistenceTest extends IntegrationTestCase
 {
+    public function testNestedReadCannotMixARunningTableWithATerminalSession(): void
+    {
+        $this->table();
+        $this->scenario->start();
+        $guest = $this->app->players->access->current($this->scenario->second);
+        $read = fn (): PlacementView => $this->app->lobby->views->item(new ItemId('holdem-one'), $guest);
+        $before = $read();
+        $other = new Scenario(new Application((new Connection())->open(), $this->app->clock));
+        $fired = false;
+        $fold = static function () use ($other, &$fired): void {
+            if (!$fired) {
+                $fired = true;
+                $other->act('holdem-one', $other->first, 'act', ['action' => 'fold', 'arguments' => []]);
+            }
+        };
+        $pdo = $this->app->unit->connection();
+        $pdo->setAttribute(PDO::ATTR_STATEMENT_CLASS, [PlacementReadBarrierStatement::class, [$fold, true]]);
+        try {
+            $during = $this->app->unit->run($read);
+        } finally {
+            $pdo->setAttribute(PDO::ATTR_STATEMENT_CLASS, [PDOStatement::class]);
+        }
+        self::assertTrue($fired);
+        $after = $read();
+        self::assertSame('running', $before->engine->data['status']);
+        self::assertSame('settling', $after->engine->data['status']);
+        $digest = static fn (PlacementView $item): string => hash('sha256', json_encode($item->toArray(), JSON_THROW_ON_ERROR));
+        self::assertContains($digest($during), [$digest($before), $digest($after)]);
+        self::assertFalse($pdo->inTransaction());
+    }
+
+    public function testNestedReadReportsCorruptSessionMetadata(): void
+    {
+        $this->table();
+        $this->scenario->start();
+        $guest = $this->app->players->access->current($this->scenario->second);
+        $this->app->unit->connection()->exec('UPDATE game_sessions SET revision = revision + 1');
+        $this->expectException(DomainException::class);
+        $this->expectExceptionMessage('Session metadata differs from its exact checkpoint.');
+        $this->app->unit->run(fn (): PlacementView => $this->app->lobby->views->item(new ItemId('holdem-one'), $guest));
+    }
+
     public function testExactTextCheckpointContinuesInANewProcessWithoutConsumingRandomnessOnRestore(): void
     {
         $this->table();

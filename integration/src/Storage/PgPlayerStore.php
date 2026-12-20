@@ -126,8 +126,14 @@ final readonly class PgPlayerStore implements PlayerStore, PendingTopUpSource
 
     public function hasPendingTransfer(PlayerId $player): bool
     {
-        return $this->sql->one("SELECT 1 FROM player_records WHERE kind = 'transfer' AND player_id = ? AND state = 'pending' LIMIT 1",
-            [$player->value]) !== null;
+        // Match the partial expression index and the same document consumed by the transfer worker.
+        return $this->sql->one(<<<'SQL'
+            SELECT 1 FROM player_records
+            WHERE kind = 'transfer'
+              AND (CASE WHEN document IS JSON OBJECT THEN document::json->>'status' END) = 'pending'
+              AND document::json #>> '{request,player_id}' = ?
+            LIMIT 1
+            SQL, [$player->value]) !== null;
     }
 
     public function pendingTopUpAmounts(): iterable
@@ -158,7 +164,8 @@ final readonly class PgPlayerStore implements PlayerStore, PendingTopUpSource
 
     public function accountsOf(PlayerId $player): array
     {
-        $rows = $this->sql->rows("SELECT document FROM player_records WHERE kind = 'account' AND player_id = ?", [$player->value]);
+        $rows = $this->sql->rows("SELECT document FROM player_records WHERE kind = 'account'
+            AND document::json->>'player_id' = ?", [$player->value]);
 
         return array_map(static fn (array $row): array => json_decode($row['document'], true, 64, JSON_THROW_ON_ERROR), $rows);
     }

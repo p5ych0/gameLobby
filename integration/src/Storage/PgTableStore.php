@@ -70,16 +70,21 @@ final readonly class PgTableStore implements TableStore
 
     public function find(string $id): Table
     {
-        if ($this->unit->active()) {
+        if ($this->unit->writing()) {
             $this->unit->lock('table', $id);
+            $query = 'SELECT revision AS table_revision, document FROM game_tables WHERE id = ?';
+        } else {
+            // Even under READ COMMITTED the exact checkpoint must belong to this table revision.
+            $query = 'SELECT t.revision AS table_revision, t.document, s.id, s.table_id, s.match_id, s.revision, s.checkpoint
+                FROM game_tables t LEFT JOIN game_sessions s ON s.id = t.session_id WHERE t.id = ?';
         }
-        $row = $this->sql->one('SELECT revision, document FROM game_tables WHERE id = ?', [$id]) ?? throw new DomainException('Unknown table.');
+        $row = $this->sql->one($query, [$id]) ?? throw new DomainException('Unknown table.');
         $data = json_decode($row['document'], true, 64, JSON_THROW_ON_ERROR);
-        if ($data['revision'] !== (int) $row['revision']) {
+        if ($data['revision'] !== (int) $row['table_revision']) {
             throw new DomainException('Table revision and private checkpoint disagree.');
         }
 
-        return $this->codec->decode($this->sessions->restore($data));
+        return $this->codec->decode($this->sessions->restore($data, $row));
     }
 
     public function insert(Table $table): void

@@ -16,7 +16,7 @@ final readonly class Connection
             throw new RuntimeException('Only the isolated Compose PostgreSQL service is accepted.');
         }
 
-        return new PDO($dsn, getenv('INTEGRATION_USER'), getenv('INTEGRATION_PASSWORD'),
+        return PDO::connect($dsn, getenv('INTEGRATION_USER'), getenv('INTEGRATION_PASSWORD'),
             [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false, PDO::ATTR_STRINGIFY_FETCHES => false]);
     }
 }

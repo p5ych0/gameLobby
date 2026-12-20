@@ -111,8 +111,10 @@ CREATE INDEX active_reserves ON player_records (engine_id, match_id, participati
 CREATE INDEX active_player_reserves ON player_records (player_id) WHERE kind = 'reserve' AND state = 'active';
 CREATE INDEX unfinished_games ON player_history (player_id, occurred_at, sequence_no)
     WHERE kind = 'game' AND event_type = 'started';
-CREATE INDEX owner_accounts ON player_records (player_id) WHERE kind = 'account';
-CREATE INDEX pending_player_transfers ON player_records (player_id) WHERE kind = 'transfer' AND state = 'pending';
+-- Closure and dispatch must agree even when restored metadata is stale.
+CREATE INDEX owner_accounts ON player_records ((document::json->>'player_id')) WHERE kind = 'account';
+CREATE INDEX pending_player_transfers ON player_records ((document::json #>> '{request,player_id}'))
+    WHERE kind = 'transfer' AND (CASE WHEN document IS JSON OBJECT THEN document::json->>'status' END) = 'pending';
 CREATE INDEX pending_transfers ON player_records
     ((greatest((document::json->>'due_at')::bigint, (document::json->>'lease_until')::bigint)), id COLLATE "C")
     WHERE kind = 'outbox' AND (document::json->>'complete')::boolean = false;

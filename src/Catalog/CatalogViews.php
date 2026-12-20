@@ -63,13 +63,13 @@ final readonly class CatalogViews
 
     public function item(ItemId $id, AccessContext $actor): PlacementView
     {
-        $item = $this->repository->item($id);
-        $room = $this->repository->room($item->roomId);
-        $instance = $this->engines->instance($item);
-        $scope = $this->access->scope($room, $item, $actor, $this->clock->now(), $instance);
-        $engine = $scope?->view ?? $instance->summary($actor);
+        return $this->repository->projectItem($id, function (RoomItem $item, Room $room) use ($actor): PlacementView {
+            $instance = $this->engines->instance($item);
+            $scope = $this->access->scope($room, $item, $actor, $this->clock->now(), $instance);
+            $engine = $scope?->view ?? $instance->summary($actor);
 
-        return $this->placement($room, $item, $engine);
+            return $this->placement($room, $item, $engine);
+        });
     }
 
     private function placement(Room $room, RoomItem $item, ItemView $engine): PlacementView

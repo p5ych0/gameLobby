@@ -106,6 +106,52 @@ in wall time may reflect load. The benchmark's `before_median_ms` and
 `after_median_ms` fields compare full scan and indexed page in a single run.
 The table above compares the indexed field across the two runs.
 
+## Verifying a restored database before opening the service
+
+Keep requests, workers and other writers stopped throughout verification.
+In a prepared integration PHP container with the restored, guarded Compose
+database for the same run and Composer dependencies installed, run
+`php scripts/verify-restored.php` from the integration directory. The command
+requires the existing run identity and accepts only the isolated Compose DSN.
+Do not run initialization or the test harness against the restored database.
+The harness creates a fresh test setup and resets fixtures.
+
+1. `RestoredTransferAudit` checks account owner projections and reads transfer,
+   profile, outbox, schedule and journal records in batches of 256. It checks
+   operation keys, owners, directions, statuses and leases. Each pending
+   operation must have scheduled work due at the later of the outbox deadline
+   and lease expiry, subject to temporary host claims and retry backoff.
+   A blocked owner may have pending work. A closed owner may not.
+   The audit joins receipt entries to transfer postings in both directions.
+   It uses the same `TransferPosting` constructors as live writes to verify
+   ordered IDs, owner, provider, operation, asset, amounts, buckets and
+   fingerprints. This detects missing holds and orphan terminal postings.
+2. `LedgerAudit` independently reconstructs balances and checks promised
+   credit. The two audits use separate read-only repeatable-read snapshots.
+   Neither audit contacts providers or repairs financial data.
+
+Require exit code zero before resuming service. On failure keep the service
+offline, investigate the reported phase against trusted records and repeat
+both checks after recovery. These checks establish internal consistency.
+Provider reconciliation still uses the original operation ID and status lookup.
+
+Profile closure holds the owner's profile lock and checks pending operations
+and account balances by document owner. The baseline partial expression
+indexes `pending_player_transfers` and `owner_accounts` match these predicates.
+Older databases with only the metadata indexes remain readable, but an
+absence check may scan history. Check index **definitions** and query plans
+before serving large restored datasets. The verifier never installs indexes.
+
+In local PostgreSQL 17 Compose tests with 100,000 transfers, 1% pending,
+the document lookup used an index scan with two shared buffer hits for a
+match and one for absence. Warm medians over 51 lookups were 0.243 and
+0.244 ms respectively. On the older indexes the absence check took 86.334 ms
+over three runs. The separate transfer audit took 2.086 s for this dataset
+of pending and failed top-ups, which have no journal entries. A second dataset
+with 10,000 successful top-ups and their 10,000 postings took 1.124 s.
+Both audit times are medians of three runs and exclude seeding, the separate
+ledger rebuild and external provider calls.
+
 ## Consistent ledger reconciliation
 
 `LedgerAudit::verify` uses `PlayerStore::readSnapshot`. PostgreSQL starts an

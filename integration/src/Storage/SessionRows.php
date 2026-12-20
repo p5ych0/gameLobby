@@ -15,17 +15,18 @@ final readonly class SessionRows
         $this->sql = new Sql($unit);
     }
 
-    public function restore(array $table): array
+    public function restore(array $table, array $row): array
     {
         if ($table['match'] === null) {
             return $table;
         }
         $context = $table['match']['context'];
-        if ($this->unit->active()) {
+        if ($this->unit->writing()) {
             $this->unit->lock('session', $context['session_id']);
+            $row = $this->sql->one('SELECT * FROM game_sessions WHERE id = ?', [$context['session_id']]);
         }
-        $row = $this->sql->one('SELECT * FROM game_sessions WHERE id = ?', [$context['session_id']]);
-        if ($row === null || $row['table_id'] !== $table['id'] || $row['match_id'] !== $context['match_id']) {
+        if ($row === null || $row['id'] !== $context['session_id'] || $row['table_id'] !== $table['id']
+            || $row['match_id'] !== $context['match_id']) {
             throw new DomainException('The private session does not belong to this table and match.');
         }
         $checkpoint = json_decode($row['checkpoint'], true, 64, JSON_THROW_ON_ERROR);

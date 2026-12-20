@@ -225,6 +225,24 @@ units, leaving personal and house balances of 3033 and 1967 after replay.
 
 ### Personal admission and confirmation deadlines
 
+Each standalone `views->item` or `commands->actions` call uses a PostgreSQL
+`REPEATABLE READ READ ONLY` transaction. The placement, room, table, session,
+profiles and funds read inside the call share one snapshot. A change committed
+during that read becomes visible on the next standalone call. Neither call
+acquires advisory locks for an engine, table or session.
+
+Inside a caller's transaction the read uses a savepoint and preserves the
+caller's isolation level and uncommitted changes. At `READ COMMITTED`, successive
+queries can see different commits. After the engine read, one query validates
+the room and placement revisions together. The table and its private session
+are read in one statement so that even a concurrent terminal action cannot
+mix two checkpoints before validation. A mismatch retries the entire read,
+including visibility and personal actions. After three failed attempts the read
+raises a domain error. This check covers changes to the room and placement,
+including terms and removal. It does not give the caller a new transaction-wide
+snapshot of unrelated records. Commands still take their normal locks and
+independently verify revisions, permissions and funds.
+
 Waiting tables using owner-only start temporarily refuse new holds while their
 owner profile is blocked, including owners who are not seated. Commands pin that
 profile under the existing account-before-profile lock order and recheck admission.
@@ -250,11 +268,10 @@ survives all other action checks. A paused room, a blocked starter, a full
 table for a guest or a disconnected seat cannot trigger a top-up hint.
 
 Each personal summary computes the deficit once and uses that same wallet
-observation for both action availability and the funding explanation. A concurrent
-credit becomes visible on the next read; this does not promise a transaction-wide
-snapshot of the entire view. If new individual contribution limits exclude a
-retained seat's old amount, no `ready` funding hint is shown: adding funds cannot
-make that amount valid, and the existing leave/rejoin contract still applies.
+observation for both action availability and the funding explanation. If new
+individual contribution limits exclude a retained seat's old amount, no `ready`
+funding hint is shown. Adding funds cannot make that amount valid, and the
+existing leave/rejoin contract still applies.
 
 Changing reserved-play terms releases the existing hold once and gives an unfunded
 seat the configured reservation interval to confirm again. This deadline is saved

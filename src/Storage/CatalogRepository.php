@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace P5ych0\GameLobby\Storage;
 
+use Closure;
 use DomainException;
 use P5ych0\GameLobby\Access\RoomAudience;
 use P5ych0\GameLobby\Catalog\ItemFilter;
@@ -33,6 +34,16 @@ final readonly class CatalogRepository
     public function item(ItemId $id): RoomItem
     {
         return RoomItem::fromArray($this->store->read(RecordKind::Item, $id->value) ?? throw new DomainException('Unknown item.'));
+    }
+
+    public function projectItem(ItemId $id, Closure $projection): mixed
+    {
+        if ($this->store instanceof PlacementReader) {
+            return $this->store->projectItem($id, $projection);
+        }
+        $item = $this->item($id);
+
+        return $projection($item, $this->room($item->roomId));
     }
 
     public function rooms(?LobbyId $lobby, ?RoomId $after, int $limit, ?RoomAudience $audience = null): array

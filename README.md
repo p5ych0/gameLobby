@@ -70,6 +70,12 @@ No bearer token or client-supplied role grants room access.
 
 ## Lifecycle and concurrency
 
+Stores with concurrent writers can implement `PlacementReader` to project a
+placement, its room and the engine response in one consistent read. Both
+`views->item` and `commands->actions` use this capability. Each call has its own
+read scope. Keep engine projections free of side effects because the store may
+retry them. A displayed action grants no rights to a later command.
+
 Upper quotas count reserved, active, suspended and draining placements. Operational
 minima count a busy item only if the catalogue allows future entry under its
 current terms or has validated pending terms. When a change conflicts with pending terms, the

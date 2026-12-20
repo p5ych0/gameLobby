@@ -61,7 +61,7 @@ final readonly class DemoEngineStore
 
     public function read(string $id, string $engine): array
     {
-        if ($this->unit->active()) {
+        if ($this->unit->writing()) {
             $this->unit->lock('demo-engine-'.$engine, $id);
         }
         $row = $this->sql->one('SELECT revision, document FROM demo_engines WHERE id = ? AND engine_id = ?', [$id, $engine])

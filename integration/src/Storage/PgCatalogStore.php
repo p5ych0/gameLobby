@@ -4,21 +4,27 @@ declare(strict_types=1);
 
 namespace P5ych0\GameIntegration\Storage;
 
+use Closure;
 use DomainException;
 use P5ych0\GameLobby\Access\RoomAudience;
 use P5ych0\GameLobby\Catalog\ItemFilter;
+use P5ych0\GameLobby\Catalog\Room;
+use P5ych0\GameLobby\Catalog\RoomItem;
 use P5ych0\GameLobby\Identity\ItemId;
 use P5ych0\GameLobby\Identity\LobbyId;
 use P5ych0\GameLobby\Identity\RoomId;
+use P5ych0\GameLobby\Storage\CatalogRepository;
 use P5ych0\GameLobby\Storage\CatalogStore;
+use P5ych0\GameLobby\Storage\PlacementReader;
 use P5ych0\GameLobby\Storage\RecordKind;
 use P5ych0\GameLobby\Support\ScalarData;
 use PDO;
 
-final readonly class PgCatalogStore implements CatalogStore
+final readonly class PgCatalogStore implements CatalogStore, PlacementReader
 {
     // Probe a bounded prefix before choosing the ordered dense-grant query.
     private const int SPARSE_GRANT_LIMIT = 256;
+    private const int MAX_READ_ATTEMPTS = 3;
 
     private Sql $sql;
 
@@ -42,6 +48,33 @@ final readonly class PgCatalogStore implements CatalogStore
         $row = $this->sql->one('SELECT document FROM catalog_records WHERE kind = ? AND id = ?', [$kind->value, $id]);
 
         return $row === null ? null : json_decode($row['document'], true, 64, JSON_THROW_ON_ERROR);
+    }
+
+    public function projectItem(ItemId $id, Closure $projection): mixed
+    {
+        $nested = $this->unit->connection()->inTransaction();
+
+        return $this->unit->project(function () use ($id, $projection, $nested): mixed {
+            $repository = new CatalogRepository($this);
+            for ($attempt = 0; $attempt < self::MAX_READ_ATTEMPTS; ++$attempt) {
+                $item = $repository->item($id);
+                $room = $repository->room($item->roomId);
+                $result = $projection($item, $room);
+                if (!$nested || $this->unchanged($item, $room)) {
+                    return $result;
+                }
+            }
+            throw new DomainException('The room or item changed repeatedly. Retry the read.');
+        });
+    }
+
+    /** A READ COMMITTED caller needs one check of both increasing revisions after the last engine read. */
+    private function unchanged(RoomItem $item, Room $room): bool
+    {
+        return $this->sql->one("SELECT 1 FROM catalog_records i
+            JOIN catalog_records r ON r.kind = 'room' AND r.id = i.room_id
+            WHERE i.kind = 'item' AND i.id = ? AND i.revision = ? AND r.id = ? AND r.revision = ?",
+            [$item->id->value, $item->revision, $room->id->value, $room->revision]) !== null;
     }
 
     public function scan(RecordKind $kind): array

@@ -27,8 +27,12 @@ final readonly class ItemCommands
 
     public function actions(ItemId $id, AccessContext $actor): ActionList
     {
-        $item = $this->repository->item($id);
-        $room = $this->repository->room($item->roomId);
+        return $this->repository->projectItem($id,
+            fn (RoomItem $item, Room $room): ActionList => $this->available($item, $room, $actor));
+    }
+
+    private function available(RoomItem $item, Room $room, AccessContext $actor): ActionList
+    {
         $instance = $this->engines->instance($item);
         $scope = $this->access->scope($room, $item, $actor, $this->clock->now(), $instance);
         $actions = [];
